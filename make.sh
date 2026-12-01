@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.17'
+        versionName '1.18'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -170,6 +170,9 @@ class BubbleView extends View {
     int ringColor = 0;
     boolean highlight = false;
     boolean paused = false;
+    int pauseKind = 0;
+    long pauseStartAt = 0L;
+    boolean reduced = false;
 
     private final float density;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -253,7 +256,42 @@ class BubbleView extends View {
     }
 
     void setPaused(boolean v) {
+        setPaused(v, v ? 1 : 0);
+    }
+
+    /** kind: 1 paused by you, 2 paused by motion or the screen turning off. */
+    void setPaused(boolean v, int kind) {
+        if (v && !paused) {
+            pauseStartAt = SystemClock.uptimeMillis();
+            try {
+                reduced = android.provider.Settings.Global.getFloat(getContext().getContentResolver(),
+                        android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f;
+            } catch (Exception e) {
+                reduced = false;
+            }
+        }
         paused = v;
+        pauseKind = v ? kind : 0;
+    }
+
+    /** Slow soft glow, about 4 seconds a cycle. Static when Android animations are off. */
+    private float breatheNow() {
+        if (reduced) return 1f;
+        float ph = (SystemClock.uptimeMillis() % 4000L) / 4000f;
+        return 0.62f + 0.38f * (0.5f + 0.5f * (float) Math.sin(ph * 2.0 * Math.PI - 1.5708f));
+    }
+
+    /** Amber for paused, coral for motion; a contrasting cool colour when the bubble already uses those. */
+    private int pauseColor(int accentC) {
+        int want = pauseKind == 2 ? 0xFFFF8A65 : 0xFFF4B740;
+        float[] a = new float[3];
+        float[] b = new float[3];
+        Color.colorToHSV(accentC, a);
+        Color.colorToHSV(want, b);
+        float dh = Math.abs(a[0] - b[0]);
+        if (dh > 180f) dh = 360f - dh;
+        if (a[1] > 0.25f && dh < 40f) return 0xFFBFD7FF;
+        return want;
     }
 
     void setState(String t, String l, float p, int rc, boolean hl) {
@@ -377,6 +415,20 @@ class BubbleView extends View {
         fill.setShader(null);
         outline.setColor(withAlpha(ink, Math.min(a, 38)));
         drawShape(c, r, outline, w, h);
+        if (paused) {
+            // A soft glow just inside the edge, with one quick pulse when the timer pauses.
+            float pulse = reduced ? 0f : Math.max(0f, 1f - (SystemClock.uptimeMillis() - pauseStartAt) / 700f);
+            float gl = breatheNow() * (1f + 2.2f * pulse);
+            int pc = pauseColor(ringColor != 0 ? ringColor : accent);
+            float[] ws = {2.5f, 5f, 8f};
+            int[] al = {70, 38, 18};
+            for (int i = 0; i < 3; i++) {
+                outline.setStrokeWidth(ws[i] * density);
+                outline.setColor(withAlpha(pc, Math.min(255, Math.round(al[i] * gl))));
+                drawShape(c, r, outline, w, h);
+            }
+            outline.setStrokeWidth(density);
+        }
 
         if (analogFace != 0) {
             drawAnalog(c, w, h, ink, accentC);
@@ -388,12 +440,13 @@ class BubbleView extends View {
         boolean showProgress = ringW > 0 && progress >= 0f;
         boolean ringOn = showProgress;
         boolean hasLabel = label != null;
-        float breathe = 1f;
-        if (paused) breathe = 0.55f + 0.45f * (0.5f + 0.5f * (float) Math.sin((SystemClock.uptimeMillis() % 3200L) / 3200f * 2.0 * Math.PI - 1.5708f));
+        float breathe = paused ? breatheNow() : 1f;
+        int pcol = paused ? pauseColor(accentC) : accentC;
+        int inkMain = paused ? withAlpha(ink, 155) : ink;
 
         float base = pill ? (hasLabel ? h * 0.36f : h * 0.42f) : h * 0.27f;
         float avail = circle ? w * (ringOn ? 0.58f : 0.74f) : w * (ringOn ? 0.66f : 0.78f);
-        mainText.setColor(ink);
+        mainText.setColor(inkMain);
         mainText.setTextSize(base);
         float mw = mainText.measureText(text);
         if (mw > avail) mainText.setTextSize(base * avail / mw);
@@ -408,7 +461,7 @@ class BubbleView extends View {
             if (circle) {
                 arc.setColor(withAlpha(ink, 40));
                 c.drawOval(r2, arc);
-                arc.setColor(paused ? withAlpha(accentC, Math.round(255f * breathe)) : accentC);
+                arc.setColor(paused ? withAlpha(pcol, Math.round(255f * breathe)) : accentC);
                 c.drawArc(r2, -90f, 360f * clamp01(progress), false, arc);
             } else {
                 float outer = pill ? h / 2f : Math.min(w, h) * 0.30f;
@@ -421,7 +474,7 @@ class BubbleView extends View {
                     PathMeasure pm = new PathMeasure(ringPath, false);
                     seg.rewind();
                     pm.getSegment(0f, pm.getLength() * p01, seg, true);
-                    arc.setColor(paused ? withAlpha(accentC, Math.round(255f * breathe)) : accentC);
+                    arc.setColor(paused ? withAlpha(pcol, Math.round(255f * breathe)) : accentC);
                     c.drawPath(seg, arc);
                 }
             }
@@ -430,7 +483,7 @@ class BubbleView extends View {
         float cyMain = hasLabel ? (pill ? h * 0.43f : h * 0.45f) : h * 0.5f;
         float baseline = cyMain + ms * 0.36f;
         if (font == Prefs.FONT_MONO) {
-            drawSeven(c, text, w / 2f, cyMain, ms * 0.92f, w * (ringOn ? 0.66f : 0.78f), ink);
+            drawSeven(c, text, w / 2f, cyMain, ms * 0.92f, w * (ringOn ? 0.66f : 0.78f), inkMain);
         } else {
             c.drawText(text, w / 2f, baseline, mainText);
         }
@@ -447,7 +500,7 @@ class BubbleView extends View {
                 lw = labelText.measureText(label);
                 iconW = paused ? ls * 1.3f : 0f;
             }
-            labelText.setColor(accentC);
+            labelText.setColor(pcol);
             float ly = baseline + ls * 1.45f;
             float lx = w / 2f + iconW / 2f;
             c.drawText(label, lx, ly, labelText);
@@ -456,12 +509,12 @@ class BubbleView extends View {
                 float bw = ls * 0.28f;
                 float ix = lx - lw / 2f - ls * 0.55f;
                 float iy = ly - bh * 0.95f;
-                fill.setColor(withAlpha(accentC, Math.round(255f * breathe)));
+                fill.setColor(withAlpha(pcol, Math.round(255f * breathe)));
                 c.drawRoundRect(ix - bw * 1.3f, iy, ix - bw * 0.3f, iy + bh, bw * 0.3f, bw * 0.3f, fill);
                 c.drawRoundRect(ix + bw * 0.3f, iy, ix + bw * 1.3f, iy + bh, bw * 0.3f, bw * 0.3f, fill);
             }
         }
-        if (paused) postInvalidateDelayed(50L);
+        if (paused && !reduced) postInvalidateDelayed(50L);
     }
 
     /** A rounded rectangle path that starts at the top middle and runs clockwise. */
@@ -511,6 +564,7 @@ class BubbleView extends View {
             char ch = s.charAt(i);
             if (ch >= '0' && ch <= '9') total += hgt * 0.54f + hgt * 0.14f;
             else if (ch == ':') total += hgt * 0.26f + hgt * 0.10f;
+            else if (ch == 'm' || ch == 'h') total += hgt * 0.46f;
             else total += hgt * 0.30f;
         }
         if (total > availW) {
@@ -549,6 +603,19 @@ class BubbleView extends View {
                 c.drawCircle(mx, y + hgt * 0.30f, d / 2f, fill);
                 c.drawCircle(mx, y + hgt * 0.70f, d / 2f, fill);
                 x += hgt * 0.26f + hgt * 0.10f;
+            } else if (ch == 'm' || ch == 'h') {
+                // Unit letters, drawn small next to the digits.
+                float oldSize = mainText.getTextSize();
+                int oldColor = mainText.getColor();
+                Paint.Align oldAlign = mainText.getTextAlign();
+                mainText.setTextSize(hgt * 0.46f);
+                mainText.setColor(ink);
+                mainText.setTextAlign(Paint.Align.LEFT);
+                c.drawText(String.valueOf(ch), x + hgt * 0.02f, y + hgt - t * 0.2f, mainText);
+                mainText.setTextSize(oldSize);
+                mainText.setColor(oldColor);
+                mainText.setTextAlign(oldAlign);
+                x += hgt * 0.46f;
             } else {
                 x += hgt * 0.30f;
             }
@@ -562,12 +629,8 @@ class BubbleView extends View {
         float cy = h / 2f;
         float rad = Math.min(w, h) / 2f;
         float dial = rad * 0.86f;
-        float breathe = 1f;
-        if (paused) {
-            breathe = 0.55f + 0.45f * (0.5f + 0.5f * (float) Math.sin(
-                    (SystemClock.uptimeMillis() % 3200L) / 3200f * 2.0 * Math.PI - 1.5708f));
-        }
-        int acc = paused ? withAlpha(accentC, Math.round(255f * breathe)) : accentC;
+        float breathe = paused ? breatheNow() : 1f;
+        int acc = paused ? withAlpha(pauseColor(accentC), Math.round(255f * breathe)) : accentC;
         boolean clock = akind == 0;
         float frac = clock ? (showSecHand ? angSec : angMin) / 360f : clamp01(progress);
         float ang = frac * 360f;
@@ -669,7 +732,7 @@ class BubbleView extends View {
             }
         }
         arc.setStrokeCap(Paint.Cap.ROUND);
-        if (paused) postInvalidateDelayed(50L);
+        if (paused && !reduced) postInvalidateDelayed(50L);
     }
 }
 FLOATY_EOF
@@ -821,6 +884,7 @@ public class FloatingService extends Service {
     static final String ACTION_RESET = "com.watchu.timer.RESET";
     static final String ACTION_SKIP = "com.watchu.timer.SKIP";
     static final String ACTION_QUICK = "com.watchu.timer.QUICK";
+    static final String ACTION_RESUME = "com.watchu.timer.RESUME";
     static volatile boolean dBreak = false;
 
     // What the bubble shows right now, published for the Desk mode screen.
@@ -836,6 +900,7 @@ public class FloatingService extends Service {
     static volatile int dKind = 0;
     static volatile boolean dHl = false;
     static volatile boolean dPaused = false;
+    static volatile int dPauseKind = 0;
     static volatile boolean dSecHand = false;
     static volatile boolean dClock = false;
 
@@ -885,6 +950,8 @@ public class FloatingService extends Service {
     private boolean screenPaused;
     private boolean motionPaused;
     private long lastMotionAt;
+    private long motionWinStart;
+    private int motionHits;
     private boolean sensing;
     private SensorManager sensorManager;
 
@@ -899,12 +966,8 @@ public class FloatingService extends Service {
                     screenPaused = true;
                     update();
                 }
-            } else if (Intent.ACTION_SCREEN_ON.equals(a)) {
-                if (screenPaused) {
-                    screenPaused = false;
-                    if (!timerRunning && !motionPaused) resumeInternal();
-                }
             }
+            // The timer stays paused until you tap it.
         }
     };
 
@@ -915,8 +978,15 @@ public class FloatingService extends Service {
             float y = e.values[1];
             float z = e.values[2];
             double mag = Math.sqrt(x * x + y * y + z * z);
-            if (Math.abs(mag - SensorManager.GRAVITY_EARTH) > 1.8) {
-                lastMotionAt = SystemClock.elapsedRealtime();
+            if (Math.abs(mag - SensorManager.GRAVITY_EARTH) > 3.0) {
+                long t = SystemClock.elapsedRealtime();
+                if (t - motionWinStart > 1500L) {
+                    motionWinStart = t;
+                    motionHits = 0;
+                }
+                motionHits++;
+                // Small nudges never get here; it takes several strong jolts within 1.5 seconds.
+                if (motionHits >= 3) lastMotionAt = t;
             }
         }
 
@@ -955,15 +1025,26 @@ public class FloatingService extends Service {
     private long lastStatE = 0L;
     private long statAcc = 0L;
 
-    private void trackStats() {
-        long ne = SystemClock.elapsedRealtime();
-        if (lastStatE != 0L) {
-            long d = ne - lastStatE;
-            boolean counts = timerRunning && mode != Prefs.MODE_CLOCK && !alarming
-                    && !(mode == Prefs.MODE_POMODORO && phase != PHASE_WORK);
-            if (counts && d > 0L && d <= 5000L) statAcc += d;
+    private boolean statCounts() {
+        return timerRunning && mode != Prefs.MODE_CLOCK && !alarming
+                && !(mode == Prefs.MODE_POMODORO && phase != PHASE_WORK);
+    }
+
+    /**
+     * Adds the focus time since the last call. It is called before every change to the timer state and on
+     * every tick, so a delayed tick can no longer lose time, and time after a countdown ended is not counted.
+     */
+    private void statSync() {
+        long now = SystemClock.elapsedRealtime();
+        if (lastStatE != 0L && statCounts()) {
+            long d = now - lastStatE;
+            if (mode != Prefs.MODE_STOPWATCH) {
+                long el = accumulatedMs + (now - baseElapsed);
+                if (el > totalMs) d -= el - totalMs;
+            }
+            if (d > 0L && d < 86400000L) statAcc += d;
         }
-        lastStatE = ne;
+        lastStatE = now;
         if (statAcc >= 10000L) flushStats();
     }
 
@@ -979,7 +1060,8 @@ public class FloatingService extends Service {
         @Override
         public void run() {
             update();
-            trackStats();
+            statSync();
+            saveSnapshotSoon();
             refreshNotification();
             checkMotion();
             boolean animated = bubble != null && bubble.bgMode == Prefs.BGMODE_ANIM;
@@ -1037,6 +1119,9 @@ public class FloatingService extends Service {
             onLongPress();
         } else if (ACTION_SKIP.equals(a)) {
             skipBreak();
+        } else if (ACTION_RESUME.equals(a)) {
+            applyStyle();
+            restoreSnapshot();
         } else if (ACTION_QUICK.equals(a)) {
             applyStyle();
             loadConfig();
@@ -1052,7 +1137,9 @@ public class FloatingService extends Service {
     @Override
     public void onDestroy() {
         handler.removeCallbacks(tick);
+        statSync();
         flushStats();
+        saveSnapshot();
         WatchuWidget.refresh(this);
         handler.removeCallbacks(longPress);
         handler.removeCallbacks(fadeRun);
@@ -1380,6 +1467,49 @@ public class FloatingService extends Service {
         clockSec = Prefs.getInt(prefs, Prefs.CLOCK_SEC) == 1;
     }
 
+    private long lastSaveAt = 0L;
+    private String lastSnapSig = "";
+
+    private void saveSnapshotSoon() {
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastSaveAt < 5000L) return;
+        lastSaveAt = now;
+        saveSnapshot();
+    }
+
+    /** Keeps an unfinished timer on the device so it can be resumed after Stop or after Android closes it. */
+    private void saveSnapshot() {
+        if (mode == Prefs.MODE_CLOCK || alarming) {
+            Resume.clear(prefs);
+            lastSnapSig = "";
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        long el = accumulatedMs + (timerRunning ? now - baseElapsed : 0L);
+        String sig = mode + ":" + (el / 1000L) + ":" + phase + ":" + round + ":" + cycle + ":" + totalMs;
+        if (sig.equals(lastSnapSig)) return;
+        lastSnapSig = sig;
+        Resume.save(prefs, mode, el, totalMs, phase, round, cycle);
+    }
+
+    /** Continues the timer that was saved before Stop or before Android closed the app. */
+    private void restoreSnapshot() {
+        Resume.Snap sn = Resume.load(prefs);
+        if (sn == null) return;
+        prefs.edit().putInt(Prefs.MODE, sn.mode).apply();
+        loadConfig();
+        phase = sn.phase;
+        round = sn.round;
+        cycle = sn.cycle;
+        totalMs = sn.total;
+        accumulatedMs = sn.el;
+        baseElapsed = SystemClock.elapsedRealtime();
+        timerRunning = true;
+        waitingStart = false;
+        statSync();
+        update();
+    }
+
     private long phaseMs(int ph) {
         int minutes;
         if (ph == PHASE_WORK) {
@@ -1408,6 +1538,7 @@ public class FloatingService extends Service {
 
     /** Back to the start, paused. */
     private void resetState() {
+        statSync();
         screenPaused = false;
         motionPaused = false;
         accumulatedMs = 0L;
@@ -1432,11 +1563,13 @@ public class FloatingService extends Service {
 
     private void pauseInternal() {
         if (!timerRunning) return;
+        statSync();
         accumulatedMs += SystemClock.elapsedRealtime() - baseElapsed;
         timerRunning = false;
     }
 
     private void resumeInternal() {
+        statSync();
         baseElapsed = SystemClock.elapsedRealtime();
         timerRunning = true;
         update();
@@ -1447,7 +1580,7 @@ public class FloatingService extends Service {
         if (want && !sensing && sensorManager != null) {
             Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             if (acc != null) {
-                sensing = sensorManager.registerListener(motionListener, acc, SensorManager.SENSOR_DELAY_NORMAL);
+                sensing = sensorManager.registerListener(motionListener, acc, SensorManager.SENSOR_DELAY_UI);
             }
         } else if (!want && sensing) {
             stopMotion();
@@ -1465,7 +1598,7 @@ public class FloatingService extends Service {
         sensing = false;
     }
 
-    /** Pauses while the phone is being moved, resumes after it has been still for 5 seconds. */
+    /** Pauses on big movement and stays paused until you tap to continue. */
     private void checkMotion() {
         if (!sensing || mode == Prefs.MODE_CLOCK || alarming) return;
         long now = SystemClock.elapsedRealtime();
@@ -1473,17 +1606,28 @@ public class FloatingService extends Service {
             pauseInternal();
             motionPaused = true;
             update();
-        } else if (motionPaused && !timerRunning && !screenPaused && now - lastMotionAt > 5000L) {
-            motionPaused = false;
-            resumeInternal();
+            try {
+                android.widget.Toast.makeText(this, "Motion detected. Timer paused. Tap to continue.",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            } catch (Exception ignored) {
+            }
         }
     }
 
     private String pausedLabel() {
-        return motionPaused ? "MOVING" : "PAUSED";
+        if (motionPaused) return "MOTION";
+        if (screenPaused) return "SCREEN OFF";
+        return "PAUSED";
+    }
+
+    /** 0 not paused, 1 paused by you, 2 paused by motion or the screen turning off. */
+    private int pauseKind() {
+        if (mode == Prefs.MODE_CLOCK || timerRunning || alarming) return 0;
+        return (motionPaused || screenPaused) ? 2 : 1;
     }
 
     private void toggleRun() {
+        statSync();
         resetArmUntil = 0L;
         screenPaused = false;
         motionPaused = false;
@@ -1545,6 +1689,7 @@ public class FloatingService extends Service {
                 resetState();
             } else {
                 // First press: only restart the step you are in (round and cycle stay).
+                statSync();
                 screenPaused = false;
                 motionPaused = false;
                 accumulatedMs = 0L;
@@ -1573,6 +1718,7 @@ public class FloatingService extends Service {
     }
 
     private void onCountdownFinished() {
+        statSync();
         timerRunning = false;
         accumulatedMs = totalMs;
         alarming = true;
@@ -1582,6 +1728,7 @@ public class FloatingService extends Service {
     }
 
     private void nextPhase(boolean quiet) {
+        statSync();
         if (phase == PHASE_WORK) {
             phase = round >= roundsBeforeLong ? PHASE_LONG : PHASE_SHORT;
         } else if (phase == PHASE_SHORT) {
@@ -1619,6 +1766,7 @@ public class FloatingService extends Service {
         dRing = rc;
         dHl = hl;
         dPaused = ps;
+        dPauseKind = ps ? Math.max(1, pauseKind()) : 0;
         dFace = face;
         dKind = kind;
         dHour = hh;
@@ -1704,7 +1852,7 @@ public class FloatingService extends Service {
         long skipLeft = (mode == Prefs.MODE_POMODORO && phase != PHASE_WORK && !alarming) ? skipUntil - now : 0L;
         bubble.setSkip(skipLeft > 0L ? Math.min(1f, skipLeft / 1500f) : 0f);
         dBreak = mode == Prefs.MODE_POMODORO && phase != PHASE_WORK;
-        bubble.setPaused(mode != Prefs.MODE_CLOCK && !timerRunning && !alarming && prog >= 0f);
+        bubble.setPaused(mode != Prefs.MODE_CLOCK && !timerRunning && !alarming && prog >= 0f, pauseKind());
         boolean isPaused = mode != Prefs.MODE_CLOCK && !timerRunning && !alarming && prog >= 0f;
         boolean analogLook = Prefs.getInt(prefs, Prefs.LOOK) == 1;
         pub(text, lbl, prog, ringOverride, flash, isPaused, analogLook ? Prefs.getInt(prefs, Prefs.AFACE) : -1,
@@ -2175,6 +2323,7 @@ public class MainActivity extends Activity {
             return;
         }
         refreshPreview();
+        updateResume();
         publishShortcuts();
         WatchuWidget.refresh(this);
         if (tab == 2) fillStats();
@@ -2192,6 +2341,18 @@ public class MainActivity extends Activity {
 
     private int dp(float v) {
         return ui.dp(v);
+    }
+
+    /** Wide screens (tablets, or a phone turned sideways) get two columns. */
+    private boolean wide() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return dm.widthPixels >= dp(700) && dm.widthPixels > dm.heightPixels;
+    }
+
+    /** Short screens (a phone turned sideways) get a slimmer top bar, start bar and tab bar. */
+    private boolean compact() {
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return dm.heightPixels < dp(480);
     }
 
     private LinearLayout.LayoutParams lp(int w, int h, float l, float t, float r, float bt) {
@@ -2214,13 +2375,15 @@ public class MainActivity extends Activity {
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(ui.surface);
 
-        int maxW = Math.min(getResources().getDisplayMetrics().widthPixels, dp(640));
+        final boolean wide = wide();
+        final boolean compact = compact();
+        int maxW = Math.min(getResources().getDisplayMetrics().widthPixels, wide ? dp(1000) : dp(640));
         LinearLayout column = ui.vertical();
         frame.addView(column, new FrameLayout.LayoutParams(maxW, MATCH, Gravity.CENTER_HORIZONTAL));
 
         // top bar
         LinearLayout top = ui.horizontal();
-        top.setPadding(dp(16), dp(6), dp(8), dp(6));
+        top.setPadding(dp(16), compact ? dp(2) : dp(6), dp(8), compact ? dp(2) : dp(6));
         topLeft = ui.horizontal();
         top.addView(topLeft, new LinearLayout.LayoutParams(0, WRAP, 1f));
         ImageView deskTop = ui.icon(R.drawable.ic_desk, 24, ui.variant);
@@ -2233,7 +2396,7 @@ public class MainActivity extends Activity {
         gear.setContentDescription("Settings");
         gear.setOnClickListener(v -> startActivity(new Intent(this, SettingsActivity.class)));
         top.addView(gear, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        column.addView(top, new LinearLayout.LayoutParams(MATCH, dp(56)));
+        column.addView(top, new LinearLayout.LayoutParams(MATCH, compact ? dp(44) : dp(56)));
 
         // pages
         pageHost = new FrameLayout(this);
@@ -2241,7 +2404,14 @@ public class MainActivity extends Activity {
         pages[0] = buildTimerPage();
         pages[1] = buildStylePage();
         pages[2] = buildStatsPage();
-        for (View v : pages) pageHost.addView(v, new FrameLayout.LayoutParams(MATCH, MATCH));
+        for (int i = 0; i < pages.length; i++) {
+            if (wide && i == 1) {
+                // the Style page stays one comfortable column in the middle
+                pageHost.addView(pages[i], new FrameLayout.LayoutParams(dp(640), MATCH, Gravity.CENTER_HORIZONTAL));
+            } else {
+                pageHost.addView(pages[i], new FrameLayout.LayoutParams(MATCH, MATCH));
+            }
+        }
 
         // start bar
         startBar = ui.horizontal();
@@ -2254,13 +2424,16 @@ public class MainActivity extends Activity {
         startBar.setOnClickListener(v -> onStartStop());
         LinearLayout startWrap = ui.horizontal();
         startWrap.setGravity(Gravity.CENTER_VERTICAL);
-        startWrap.setPadding(dp(16), dp(8), dp(16), dp(12));
+        startWrap.setPadding(dp(16), compact ? dp(4) : dp(8), dp(16), compact ? dp(6) : dp(12));
         soundBtn = toggleIcon(Prefs.SOUND, R.drawable.ic_sound_on, R.drawable.ic_sound_off, "Sound");
         vibBtn = toggleIcon(Prefs.VIBRATE, R.drawable.ic_vib_on, R.drawable.ic_vib_off, "Vibration");
-        startWrap.addView(soundBtn, lp(dp(56), dp(56), 0, 0, 10, 0));
-        startWrap.addView(vibBtn, lp(dp(56), dp(56), 0, 0, 10, 0));
-        startWrap.addView(startBar, new LinearLayout.LayoutParams(0, dp(56), 1f));
-        column.addView(startWrap, new LinearLayout.LayoutParams(MATCH, WRAP));
+        int bh = compact ? dp(46) : dp(56);
+        startWrap.addView(soundBtn, lp(bh, bh, 0, 0, 10, 0));
+        startWrap.addView(vibBtn, lp(bh, bh, 0, 0, 10, 0));
+        startWrap.addView(startBar, new LinearLayout.LayoutParams(0, bh, 1f));
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(wide ? Math.min(maxW, dp(640)) : MATCH, WRAP);
+        swLp.gravity = Gravity.CENTER_HORIZONTAL;
+        column.addView(startWrap, swLp);
 
         // navigation bar
         LinearLayout nav = ui.horizontal();
@@ -2271,7 +2444,7 @@ public class MainActivity extends Activity {
             final int idx = i;
             LinearLayout item = ui.vertical();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
-            item.setPadding(0, dp(12), 0, dp(14));
+            item.setPadding(0, compact ? dp(6) : dp(12), 0, compact ? dp(6) : dp(14));
             FrameLayout pillBox = new FrameLayout(this);
             View pill = new View(this);
             navPill[i] = pill;
@@ -2281,6 +2454,7 @@ public class MainActivity extends Activity {
             item.addView(pillBox, new LinearLayout.LayoutParams(dp(64), dp(32)));
             navLabel[i] = ui.medium(names[i], 12, ui.variant);
             item.addView(navLabel[i], lp(WRAP, WRAP, 0, 4, 0, 0));
+            if (compact) navLabel[i].setVisibility(View.GONE);
             item.setOnClickListener(v -> showTab(idx));
             nav.addView(item, new LinearLayout.LayoutParams(0, WRAP, 1f));
         }
@@ -2393,10 +2567,25 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ timer tab
 
     private View buildTimerPage() {
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
         timerBox = ui.vertical();
         timerBox.setPadding(dp(16), dp(4), dp(16), dp(12));
+        if (wide()) {
+            // left: preview, presets and mode; right: the settings for the mode
+            timerBox2 = ui.vertical();
+            timerBox2.setPadding(dp(16), dp(4), dp(16), dp(12));
+            LinearLayout both = ui.horizontal();
+            ScrollView left = new ScrollView(this);
+            left.addView(timerBox, new FrameLayout.LayoutParams(MATCH, WRAP));
+            ScrollView right = new ScrollView(this);
+            right.addView(timerBox2, new FrameLayout.LayoutParams(MATCH, WRAP));
+            both.addView(left, new LinearLayout.LayoutParams(0, MATCH, 1f));
+            both.addView(right, new LinearLayout.LayoutParams(0, MATCH, 1f));
+            fillTimer();
+            return both;
+        }
+        timerBox2 = null;
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
         sv.addView(timerBox, new FrameLayout.LayoutParams(MATCH, WRAP));
         fillTimer();
         return sv;
@@ -2405,6 +2594,11 @@ public class MainActivity extends Activity {
     private void fillTimer() {
         Prefs.clampBreaks(p);
         timerBox.removeAllViews();
+        if (timerBox2 != null) timerBox2.removeAllViews();
+        final LinearLayout right = timerBox2 != null ? timerBox2 : timerBox;
+        if (resumeHolder == null) resumeHolder = ui.vertical();
+        timerBox.addView(resumeHolder, lp(MATCH, WRAP, 0, 0, 0, 0));
+        updateResume();
         timerBox.addView(makePreviewCard(true), lp(MATCH, WRAP, 0, 0, 0, 14));
         buildPresets(timerBox);
 
@@ -2461,11 +2655,11 @@ public class MainActivity extends Activity {
                         changed(N_STYLE);
                     }));
         }
-        timerBox.addView(card, lp(MATCH, WRAP, 0, 0, 0, 0));
+        right.addView(card, lp(MATCH, WRAP, 0, 0, 0, 0));
         if (mode == Prefs.MODE_COUNTDOWN || mode == Prefs.MODE_POMODORO) {
             TextView hint = ui.text("Tap a number to type your own value.", 12, ui.variant);
             hint.setGravity(Gravity.CENTER);
-            timerBox.addView(hint, lp(MATCH, WRAP, 0, 8, 0, 0));
+            right.addView(hint, lp(MATCH, WRAP, 0, 8, 0, 0));
         }
         LinearLayout deskRow = ui.horizontal();
         deskRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -2478,7 +2672,7 @@ public class MainActivity extends Activity {
         deskRow.addView(deskTxt, new LinearLayout.LayoutParams(0, WRAP, 1f));
         deskRow.addView(ui.medium("Open", 14, ui.primary));
         deskRow.setOnClickListener(v -> openDesk());
-        timerBox.addView(deskRow, lp(MATCH, WRAP, 0, 14, 0, 0));
+        right.addView(deskRow, lp(MATCH, WRAP, 0, 14, 0, 0));
         refreshPreview();
     }
 
@@ -2499,6 +2693,40 @@ public class MainActivity extends Activity {
         row.addView(value, new LinearLayout.LayoutParams(dp(72), WRAP));
         row.addView(plus, new LinearLayout.LayoutParams(dp(36), dp(36)));
         return row;
+    }
+
+    private LinearLayout timerBox2;
+    private LinearLayout resumeHolder;
+
+    /** Shows "Resume" for an unfinished timer when the floating timer is not running. */
+    private void updateResume() {
+        if (resumeHolder == null) return;
+        resumeHolder.removeAllViews();
+        if (FloatingService.active) return;
+        Resume.Snap sn = Resume.load(p);
+        if (sn == null) return;
+        LinearLayout card = ui.horizontal();
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(ui.outlined(ui.container, ui.primary, 20));
+        card.setPadding(dp(16), dp(12), dp(12), dp(12));
+        LinearLayout txt = ui.vertical();
+        txt.addView(ui.medium("Unfinished timer", 15, ui.onSurface));
+        txt.addView(ui.text(sn.describe(Math.max(Prefs.MIN_ROUNDS, Prefs.getInt(p, Prefs.POMO_ROUNDS))), 13,
+                ui.variant));
+        card.addView(txt, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        TextView discard = ui.medium("Discard", 14, ui.variant);
+        discard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        discard.setOnClickListener(v -> {
+            Resume.clear(p);
+            updateResume();
+        });
+        card.addView(discard);
+        TextView go = ui.medium("Resume", 14, ui.onPrimary);
+        go.setBackground(ui.rounded(ui.primary, 18));
+        go.setPadding(dp(16), dp(10), dp(16), dp(10));
+        go.setOnClickListener(v -> startTimerService(true));
+        card.addView(go);
+        resumeHolder.addView(card, lp(MATCH, WRAP, 0, 0, 0, 14));
     }
 
     private final java.util.HashMap<String, TextView> valueViews = new java.util.HashMap<>();
@@ -3060,11 +3288,31 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ stats tab
 
     private LinearLayout statsBox;
+    private LinearLayout statsBox2;
+
+    /** Adds a stats card; column 1 is the right-hand column on wide screens. */
+    private void addStat(View v, LinearLayout.LayoutParams lp, int column) {
+        ((column == 1 && statsBox2 != null) ? statsBox2 : statsBox).addView(v, lp);
+    }
 
     private View buildStatsPage() {
-        ScrollView sv = new ScrollView(this);
         statsBox = ui.vertical();
         statsBox.setPadding(dp(16), dp(4), dp(16), dp(16));
+        if (wide()) {
+            statsBox2 = ui.vertical();
+            statsBox2.setPadding(dp(16), dp(4), dp(16), dp(16));
+            LinearLayout both = ui.horizontal();
+            ScrollView left = new ScrollView(this);
+            left.addView(statsBox, new FrameLayout.LayoutParams(MATCH, WRAP));
+            ScrollView right = new ScrollView(this);
+            right.addView(statsBox2, new FrameLayout.LayoutParams(MATCH, WRAP));
+            both.addView(left, new LinearLayout.LayoutParams(0, MATCH, 1f));
+            both.addView(right, new LinearLayout.LayoutParams(0, MATCH, 1f));
+            fillStats();
+            return both;
+        }
+        statsBox2 = null;
+        ScrollView sv = new ScrollView(this);
         sv.addView(statsBox, new FrameLayout.LayoutParams(MATCH, WRAP));
         fillStats();
         return sv;
@@ -3079,12 +3327,13 @@ public class MainActivity extends Activity {
     private void fillStats() {
         if (statsBox == null) return;
         statsBox.removeAllViews();
+        if (statsBox2 != null) statsBox2.removeAllViews();
         Stats.evaluate(p);
         final java.util.TreeMap<Integer, Integer> m = Stats.load(p);
         final int goalMin = Prefs.getInt(p, Prefs.GOAL_MIN);
         final int goal = goalMin * 60;
         final int today = Stats.secs(m, Stats.cal(0));
-        final int streak = Stats.streak(m, goal);
+        final int streak = Stats.streak(p, m);
         final int stars = Prefs.getInt(p, Prefs.STARS);
         final int run = Prefs.getInt(p, Prefs.STAR_RUN);
         final int thisWeek = Stats.sumDays(m, -6, 0);
@@ -3135,7 +3384,7 @@ public class MainActivity extends Activity {
             er.addView(setDate);
             cx.addView(er);
         }
-        statsBox.addView(cx, lp(MATCH, WRAP, 0, 0, 0, 12));
+        addStat(cx, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
 
         // today and goal
         LinearLayout c1 = card();
@@ -3161,7 +3410,7 @@ public class MainActivity extends Activity {
                 : Stats.dur(goal - today) + " to go", 14, today >= goal ? green : ui.variant);
         msg.setGravity(Gravity.CENTER);
         c1.addView(msg, lp(MATCH, WRAP, 0, 0, 0, 0));
-        statsBox.addView(c1, lp(MATCH, WRAP, 0, 0, 0, 12));
+        addStat(c1, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
 
         // streak and stars
         LinearLayout c2 = card();
@@ -3179,7 +3428,7 @@ public class MainActivity extends Activity {
         two.addView(colA, new LinearLayout.LayoutParams(0, WRAP, 1f));
         two.addView(colB, new LinearLayout.LayoutParams(0, WRAP, 1f));
         c2.addView(two);
-        statsBox.addView(c2, lp(MATCH, WRAP, 0, 0, 0, 12));
+        addStat(c2, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
 
         // last 14 days, stock style
         final int wkPct = Stats.weekPct(thisWeek, lastWeek);
@@ -3194,13 +3443,14 @@ public class MainActivity extends Activity {
         StockView sv = new StockView(this);
         sv.goalSec = goal;
         sv.secs = Stats.lastDays(m, 14);
+        sv.goals = Stats.goalsLast(p, 14);
         sv.surface = ui.container;
         sv.textColor = ui.variant;
         sv.textStrong = ui.onSurface;
         c3.addView(sv, lp(MATCH, dp(220), 0, 0, 0, 6));
         c3.addView(ui.text("Green: goal met. Amber: half or more. Red: under half. Dashed line: your goal.", 12,
                 ui.variant));
-        statsBox.addView(c3, lp(MATCH, WRAP, 0, 0, 0, 12));
+        addStat(c3, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
 
         // this week vs last week
         LinearLayout c4 = card();
@@ -3212,7 +3462,7 @@ public class MainActivity extends Activity {
         c4.addView(wk);
         c4.addView(ui.text("This week " + Stats.dur(thisWeek) + "  \u00B7  Last week " + Stats.dur(lastWeek),
                 13, ui.variant), lp(MATCH, WRAP, 0, 2, 0, 0));
-        statsBox.addView(c4, lp(MATCH, WRAP, 0, 0, 0, 12));
+        addStat(c4, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
 
         // month calendar
         LinearLayout c5 = card();
@@ -3248,7 +3498,7 @@ public class MainActivity extends Activity {
                 dc.set(java.util.Calendar.DAY_OF_MONTH, dom);
                 int sec = Stats.secs(m, dc);
                 if (dom < todayDom) {
-                    if (sec >= goal) {
+                    if (sec >= Stats.goalSecAt(p, Stats.key(dc))) {
                         t.setBackground(ui.rounded(ui.greenC, 10));
                         t.setTextColor(ui.onGreenC);
                     } else {
@@ -3263,7 +3513,7 @@ public class MainActivity extends Activity {
             row.addView(t, new LinearLayout.LayoutParams(0, dp(34), 1f));
             cell++;
         }
-        statsBox.addView(c5, lp(MATCH, WRAP, 0, 0, 0, 12));
+        addStat(c5, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
 
         // share
         LinearLayout share = ui.horizontal();
@@ -3273,7 +3523,7 @@ public class MainActivity extends Activity {
         TextView st = ui.medium("Share report card", 16, ui.onPrimary);
         share.addView(st);
         share.setOnClickListener(v -> shareReport(goal, today, streak, stars, run, thisWeek, lastWeek, m));
-        statsBox.addView(share, lp(MATCH, WRAP, 0, 0, 0, 8));
+        addStat(share, lp(MATCH, WRAP, 0, 0, 0, 8), 1);
     }
 
     private void pickExamDate() {
@@ -3343,9 +3593,14 @@ public class MainActivity extends Activity {
 
     private void confirmGoal(final int currentMin, final int newMin) {
         if (newMin == currentMin) return;
-        dialog().setTitle("Change daily goal?")
-                .setMessage("Changing your goal restarts your stars. Your earned stars go back to 0 and counting begins again today.")
-                .setPositiveButton("Change and restart", (d, w) -> {
+        if (newMin > currentMin) {
+            Stats.setGoal(p, newMin);
+            fillStats();
+            return;
+        }
+        dialog().setTitle("Lower daily goal?")
+                .setMessage("Lowering your goal restarts your current run toward the next star. The stars you have already earned stay. Past days keep the goal they had.")
+                .setPositiveButton("Lower goal", (d, w) -> {
                     Stats.setGoal(p, newMin);
                     fillStats();
                 })
@@ -3362,7 +3617,7 @@ public class MainActivity extends Activity {
         try {
             if (android.os.Build.VERSION.SDK_INT >= 29) {
                 android.graphics.Bitmap bmp = ReportCard.render(goal, today, streak, stars, run, thisWeek,
-                        lastWeek, last14, Stats.examDays(p));
+                        lastWeek, last14, Stats.goalsLast(p, 14), Stats.examDays(p));
                 android.content.ContentValues cv = new android.content.ContentValues();
                 cv.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME,
                         "watchu-report-" + System.currentTimeMillis() + ".png");
@@ -3537,6 +3792,7 @@ public class MainActivity extends Activity {
         if (FloatingService.active) {
             sendToService(FloatingService.ACTION_STOP);
             handler.postDelayed(this::updateStartBtn, 300L);
+            handler.postDelayed(this::updateResume, 900L);
             return;
         }
         if (!Settings.canDrawOverlays(this)) {
@@ -3546,7 +3802,21 @@ public class MainActivity extends Activity {
                     Uri.parse("package:" + getPackageName())));
             return;
         }
-        startForegroundService(new Intent(this, FloatingService.class));
+        startTimerService(false);
+    }
+
+    private void startTimerService(boolean resume) {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, "Turn on \"Display over other apps\" for Watchu, then come back.",
+                    Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        Intent i = new Intent(this, FloatingService.class);
+        if (resume) i.setAction(FloatingService.ACTION_RESUME);
+        startForegroundService(i);
+        if (resume) fillTimer();
         handler.postDelayed(this::updateStartBtn, 300L);
         moveTaskToBack(true);
     }
@@ -4004,9 +4274,9 @@ public class SettingsActivity extends Activity {
         box.addView(ui.section("Advanced"), ui.lp(MATCH, WRAP, 0, 16, 0, 2));
         c = card(box);
         toggle(c, "Pause when screen turns off",
-                "Resumes when the screen turns on. Not used by Clock.", Prefs.SCREEN_PAUSE);
+                "Stays paused until you tap the bubble. Not used by Clock.", Prefs.SCREEN_PAUSE);
         toggle(c, "Pause when phone moves",
-                "Pauses while the phone is picked up or moved, resumes after 5 still seconds.",
+                "Pauses on big movement, not small nudges. Stays paused until you tap the bubble.",
                 Prefs.MOTION_PAUSE);
 
         toggle(c, "Limit Pomodoro breaks",
@@ -5203,7 +5473,7 @@ public class DeskActivity extends Activity {
         skipBtn.setVisibility(FloatingService.dBreak ? View.VISIBLE : View.GONE);
         toggleBtn.setText(FloatingService.dPaused || FloatingService.dLabel != null
                 && FloatingService.dLabel.startsWith("TAP") ? "Start" : "Pause");
-        bv.setPaused(FloatingService.dPaused);
+        bv.setPaused(FloatingService.dPaused, FloatingService.dPauseKind);
         int face = FloatingService.dFace;
         if (face >= 0) {
             bv.setDial(face, FloatingService.dKind, FloatingService.dProg, FloatingService.dHour,
@@ -5297,7 +5567,7 @@ final class ReportCard {
 
     /** examDays: days until the exam, 0 on exam day, -1 when there is no date. */
     static Bitmap render(int goalSec, int todaySec, int streak, int stars, int run, int thisWeek,
-                         int lastWeek, int[] last14, int examDays) {
+                         int lastWeek, int[] last14, int[] goals14, int examDays) {
         int W = 1080;
         int H = 1350;
         Bitmap bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
@@ -5398,6 +5668,7 @@ final class ReportCard {
         st.tag = true;
         st.goalLabel = true;
         st.valueLine = true;
+        st.goals = goals14;
         st.labels = Stats.dayLabels(last14.length, 2);
         st.surface = PANEL;
         st.textColor = MUTED;
@@ -5579,6 +5850,58 @@ final class Stats {
         return t;
     }
 
+    static final String GOAL_HIST = "goal_hist";
+
+    /** Goal changes, as day key to minutes in force from that day. Empty until the goal is first changed. */
+    private static TreeMap<Integer, Integer> loadHist(SharedPreferences p) {
+        TreeMap<Integer, Integer> h = new TreeMap<Integer, Integer>();
+        String raw = p.getString(GOAL_HIST, "");
+        if (raw == null || raw.length() == 0) return h;
+        for (String part : raw.split(",")) {
+            int i = part.indexOf(':');
+            if (i < 1) continue;
+            try {
+                h.put(Integer.parseInt(part.substring(0, i)), Integer.parseInt(part.substring(i + 1)));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return h;
+    }
+
+    private static int goalMinAt(SharedPreferences p, TreeMap<Integer, Integer> h, int dayKey) {
+        if (h.isEmpty()) return Prefs.getInt(p, Prefs.GOAL_MIN);
+        Map.Entry<Integer, Integer> e = h.floorEntry(dayKey);
+        return e == null ? h.firstEntry().getValue() : e.getValue();
+    }
+
+    /** The goal (in seconds) that was in force on a given day. */
+    static int goalSecAt(SharedPreferences p, int dayKey) {
+        return goalMinAt(p, loadHist(p), dayKey) * 60;
+    }
+
+    /** The goal in force on each of the last n days, oldest first. */
+    static int[] goalsLast(SharedPreferences p, int n) {
+        TreeMap<Integer, Integer> h = loadHist(p);
+        int[] a = new int[n];
+        for (int i = 0; i < n; i++) a[i] = goalMinAt(p, h, key(cal(i - (n - 1)))) * 60;
+        return a;
+    }
+
+    /** Days in a row on goal, each judged against the goal of that day. */
+    static int streak(SharedPreferences p, Map<Integer, Integer> m) {
+        TreeMap<Integer, Integer> h = loadHist(p);
+        int s = 0;
+        Calendar c = cal(0);
+        if (secs(m, c) < goalMinAt(p, h, key(c)) * 60) c.add(Calendar.DAY_OF_MONTH, -1);
+        while (s < 400) {
+            int g = goalMinAt(p, h, key(c)) * 60;
+            if (g <= 0 || secs(m, c) < g) break;
+            s++;
+            c.add(Calendar.DAY_OF_MONTH, -1);
+        }
+        return s;
+    }
+
     static int streak(Map<Integer, Integer> m, int goalSec) {
         int s = 0;
         Calendar c = cal(0);
@@ -5599,7 +5922,7 @@ final class Stats {
             return;
         }
         if (last >= yk) return;
-        int goal = Prefs.getInt(p, Prefs.GOAL_MIN) * 60;
+        TreeMap<Integer, Integer> h = loadHist(p);
         TreeMap<Integer, Integer> m = load(p);
         int stars = Prefs.getInt(p, Prefs.STARS);
         int run = Prefs.getInt(p, Prefs.STAR_RUN);
@@ -5607,7 +5930,7 @@ final class Stats {
         c.add(Calendar.DAY_OF_MONTH, 1);
         int guard = 0;
         while (key(c) <= yk && guard++ < 800) {
-            if (secs(m, c) >= goal) {
+            if (secs(m, c) >= goalMinAt(p, h, key(c)) * 60) {
                 run++;
                 if (run >= 10) {
                     stars++;
@@ -5621,10 +5944,26 @@ final class Stats {
         p.edit().putInt(Prefs.STARS, stars).putInt(Prefs.STAR_RUN, run).putInt(Prefs.LAST_EVAL, yk).apply();
     }
 
-    /** New goal: stars start again from today. */
+    /**
+     * New goal. Raising it is free. Lowering it restarts the current run toward the next star (earned stars
+     * stay). Earlier days keep the goal they had, so the history is not rewritten.
+     */
     static void setGoal(SharedPreferences p, int minutes) {
-        p.edit().putInt(Prefs.GOAL_MIN, minutes).putInt(Prefs.STARS, 0).putInt(Prefs.STAR_RUN, 0)
-                .putInt(Prefs.LAST_EVAL, key(cal(-1))).apply();
+        evaluate(p);
+        int old = Prefs.getInt(p, Prefs.GOAL_MIN);
+        if (minutes == old) return;
+        TreeMap<Integer, Integer> h = loadHist(p);
+        if (h.isEmpty()) h.put(0, old);
+        h.put(key(cal(0)), minutes);
+        while (h.size() > 60) h.remove(h.higherKey(h.firstKey()));
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<Integer, Integer> e : h.entrySet()) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(e.getKey()).append(':').append(e.getValue());
+        }
+        SharedPreferences.Editor ed = p.edit().putInt(Prefs.GOAL_MIN, minutes).putString(GOAL_HIST, sb.toString());
+        if (minutes < old) ed.putInt(Prefs.STAR_RUN, 0);
+        ed.apply();
     }
 
     /** Days until the exam: 0 on exam day, -1 when no date is set or it has passed. */
@@ -5829,6 +6168,8 @@ final class Charts {
         boolean valueLine = true;
         /** Labels under the graph, one per point (null entries are skipped). */
         String[] labels = null;
+        /** The goal for each day (null: the same goal on every day). */
+        int[] goals = null;
         int lineColor = BLUE;
         int surface = 0xFF171C25;
         int textColor = MUTED;
@@ -5888,6 +6229,14 @@ final class Charts {
 
         float maxV = Math.max(goalSec, 1);
         for (int v : secs) if (v > maxV) maxV = v;
+        boolean varying = false;
+        if (s.goals != null && s.goals.length == n) {
+            for (int g : s.goals) {
+                if (g > maxV) maxV = g;
+                if (g != s.goals[0]) varying = true;
+            }
+        }
+        final int[] gl = (s.goals != null && s.goals.length == n) ? s.goals : null;
         float hi = maxV * 1.12f;
         int step = tickStep(hi);
 
@@ -5945,7 +6294,7 @@ final class Charts {
         area.lineTo(xs[0], yBase);
         area.close();
 
-        boolean vl = s.valueLine && goalSec > 0;
+        boolean vl = s.valueLine && goalSec > 0 && !varying;
         Shader fillShader;
         Shader lineShader = null;
         if (vl) {
@@ -5968,14 +6317,34 @@ final class Charts {
         p.setStrokeWidth(Math.max(1f, s.fs / 9f));
         p.setColor(0xB0C7CCD8);
         p.setPathEffect(new DashPathEffect(new float[]{s.fs * 0.7f, s.fs * 0.5f}, 0f));
-        c.drawLine(x0, yGoal, x0 + gw, yGoal, p);
+        if (varying) {
+            // the goal line steps where the goal was changed
+            Path gp = new Path();
+            for (int i = 0; i < n; i++) {
+                float xl = i == 0 ? x0 : (xs[i - 1] + xs[i]) / 2f;
+                float xr = i == n - 1 ? x0 + gw : (xs[i] + xs[i + 1]) / 2f;
+                float yg = yBase - (gl[i] / span) * (yBase - yTop);
+                if (i == 0) gp.moveTo(xl, yg);
+                else gp.lineTo(xl, yg);
+                gp.lineTo(xr, yg);
+            }
+            c.drawPath(gp, p);
+        } else {
+            c.drawLine(x0, yGoal, x0 + gw, yGoal, p);
+        }
         p.setPathEffect(null);
         if (s.goalLabel) {
             p.setStyle(Paint.Style.FILL);
             p.setColor(0xCCC7CCD8);
             p.setTextSize(s.fs * 0.95f);
             p.setTextAlign(Paint.Align.LEFT);
-            c.drawText("goal " + Stats.durShort(goalSec), x0 + s.fs * 0.4f, yGoal - s.fs * 0.45f, p);
+            float lx = x0;
+            if (varying) {
+                int k = n - 1;
+                while (k > 0 && gl[k - 1] == gl[n - 1]) k--;
+                if (k > 0) lx = (xs[k - 1] + xs[k]) / 2f;
+            }
+            c.drawText("goal " + Stats.durShort(goalSec), lx + s.fs * 0.4f, yGoal - s.fs * 0.45f, p);
         }
 
         // the line
@@ -5992,10 +6361,10 @@ final class Charts {
         p.setShader(null);
 
         // dots, and the last one with a glow
-        int lastCol = status(secs[n - 1], goalSec);
+        int lastCol = status(secs[n - 1], gl != null ? gl[n - 1] : goalSec);
         p.setStyle(Paint.Style.FILL);
         for (int i = 0; i < n - 1; i++) {
-            p.setColor(status(secs[i], goalSec));
+            p.setColor(status(secs[i], gl != null ? gl[i] : goalSec));
             c.drawCircle(xs[i], ys[i], s.dot, p);
         }
         p.setColor(alpha(lastCol, 0x48));
@@ -6148,6 +6517,7 @@ import android.view.View;
 final class StockView extends View {
     int[] secs = new int[14];
     int goalSec = 3600;
+    int[] goals = null;
     int surface = 0xFF171C25;
     int textColor = Charts.MUTED;
     int textStrong = 0xFFE6E9F0;
@@ -6168,6 +6538,7 @@ final class StockView extends View {
         st.goalLabel = true;
         st.valueLine = true;
         st.labels = Stats.dayLabels(secs.length, 2);
+        st.goals = goals;
         st.surface = surface;
         st.textColor = textColor;
         st.textStrong = textStrong;
@@ -6238,7 +6609,8 @@ public class WatchuWidget extends AppWidgetProvider {
             int thisWeek = Stats.sumDays(m, -6, 0);
             int lastWeek = Stats.sumDays(m, -13, -7);
             int[] last7 = Stats.lastDays(m, 7);
-            int streak = Stats.streak(m, goal);
+            int[] goals7 = Stats.goalsLast(p, 7);
+            int streak = Stats.streak(p, m);
             int exam = Stats.examDays(p);
             List<Presets.Preset> presets = QuickStartActivity.visiblePresets(p);
             boolean buttons = !presets.isEmpty();
@@ -6255,7 +6627,7 @@ public class WatchuWidget extends AppWidgetProvider {
             int artW = Math.max(120, Math.min(1400, Math.round((wDp - 16) * d)));
             int artH = Math.max(60, Math.min(800, Math.round((hDp - 16 - (buttons ? 38 : 0)) * d)));
 
-            Bitmap bmp = WidgetArt.draw(artW, artH, d, goal, today, thisWeek, lastWeek, last7, streak, exam);
+            Bitmap bmp = WidgetArt.draw(artW, artH, d, goal, today, thisWeek, lastWeek, last7, goals7, streak, exam);
 
             RemoteViews rv = new RemoteViews(ctx.getPackageName(), R.layout.widget);
             rv.setImageViewBitmap(R.id.w_art, bmp);
@@ -6297,15 +6669,23 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 17;
+    static final int VERSION = 18;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Resume: stop a timer, or let Android close it, and Watchu offers to continue it from the "
+                    + "Timer tab.\n\n"
+                    + "\u2022 Motion pause now reacts only to big movement. Motion and screen-off pauses stay "
+                    + "paused until you tap. A paused timer dims and glows.\n\n"
+                    + "\u2022 Study time is counted more accurately. The digital font now shows m and h.\n\n"
+                    + "\u2022 Raising your goal is free. Lowering it restarts only the current star run. Past days "
+                    + "keep their goal on the graph.\n\n"
+                    + "\u2022 Wide screens and landscape use two columns.",
             "\u2022 Pomodoro: the long break limit is now two thirds of your focus time (max 30 min), "
                     + "and rounds before a long break start at 3.",
             "\u2022 Fixed the Pomodoro +/- buttons: they ran away to 1 min and stopped working.",
@@ -6332,6 +6712,8 @@ final class WhatsNew {
                     + "\u2022 A shorter tutorial, and a More tips page in Settings."};
 
     private static final String TIPS = ""
+            + "\u2022 If a timer was stopped, the Timer tab shows Resume for a few hours.\n\n"
+            + "\u2022 A paused timer shows PAUSED, MOTION or SCREEN OFF. Tap the bubble to continue.\n\n"
             + "\u2022 Pomodoro breaks are capped (a fifth of focus for short ones). For longer rests use "
             + "Timer, or turn the limit off in Settings.\n\n"
             + "\u2022 Pomodoro: hold the bubble once to restart the step you are in. Hold again within "
@@ -6558,20 +6940,20 @@ final class WidgetArt {
     }
 
     static Bitmap draw(int w, int h, float d, int goal, int today, int thisWeek, int lastWeek,
-                               int[] last7, int streak, int exam) {
+                               int[] last7, int[] goals7, int streak, int exam) {
         Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         if (h >= 96f * d && w >= 230f * d) {
-            drawFull(c, w, h, d, goal, today, thisWeek, lastWeek, last7, streak, exam);
+            drawFull(c, w, h, d, goal, today, thisWeek, lastWeek, last7, goals7, streak, exam);
         } else {
-            drawCompact(c, w, h, d, goal, today, thisWeek, lastWeek, last7, exam);
+            drawCompact(c, w, h, d, goal, today, thisWeek, lastWeek, last7, goals7, exam);
         }
         return bmp;
     }
 
     /** Ring with today's share, three chips and the week graph with day names. */
     private static void drawFull(Canvas c, int w, int h, float d, int goal, int today, int thisWeek,
-                                 int lastWeek, int[] last7, int streak, int exam) {
+                                 int lastWeek, int[] last7, int[] goals7, int streak, int exam) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         int pct = Stats.weekPct(thisWeek, lastWeek);
         int tcol = Charts.trend(pct);
@@ -6638,6 +7020,7 @@ final class WidgetArt {
         p.setColor(0xFF10141B);
         c.drawRoundRect(new RectF(x0, gt, x0 + rw, h), 14f * d, 14f * d, p);
         Charts.Style st = new Charts.Style();
+        st.goals = goals7;
         st.fs = Math.max(8f * d, Math.min(11f * d, gh * 0.11f));
         st.dot = Math.max(1.8f * d, gh * 0.03f);
         st.line = Math.max(1.8f * d, gh * 0.04f);
@@ -6654,7 +7037,7 @@ final class WidgetArt {
 
     /** Small widgets: ring, weekly change, exam box and a small graph. */
     private static void drawCompact(Canvas c, int w, int h, float d, int goal, int today, int thisWeek,
-                                    int lastWeek, int[] last7, int exam) {
+                                    int lastWeek, int[] last7, int[] goals7, int exam) {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         int pct = Stats.weekPct(thisWeek, lastWeek);
         int tcol = Charts.trend(pct);
@@ -6752,6 +7135,8 @@ final class WidgetArt {
 
         if (graph) {
             Charts.Style st = new Charts.Style();
+            st.goals = goals7;
+        st.goals = goals7;
             st.fs = Math.max(8f * d, h * 0.10f);
             st.dot = Math.max(1.8f * d, h * 0.024f);
             st.line = Math.max(1.8f * d, h * 0.032f);
@@ -6761,6 +7146,90 @@ final class WidgetArt {
             float gt = topH + 2f * d;
             Charts.stock(c, x0, gt, rw, h - gt, last7, goal, st);
         }
+    }
+}
+FLOATY_EOF
+cat > 'app/src/main/java/com/floaty/timer/Resume.java' <<'FLOATY_EOF'
+package com.floaty.timer;
+
+import android.content.SharedPreferences;
+
+/** Remembers an unfinished timer on this device so it can be resumed after Stop or after Android closes it. */
+final class Resume {
+    private static final long MAX_AGE_TIMER = 6L * 3600L * 1000L;
+    private static final long MAX_AGE_STOPWATCH = 12L * 3600L * 1000L;
+
+    /** What was saved. */
+    static final class Snap {
+        int mode;
+        long el;
+        long total;
+        int phase;
+        int round;
+        int cycle;
+        long wall;
+
+        long remaining() {
+            return Math.max(0L, total - el);
+        }
+
+        /** Short text for the resume card. */
+        String describe(int roundsBeforeLong) {
+            if (mode == Prefs.MODE_STOPWATCH) {
+                return "Stopwatch at " + Prefs.fmtTime(el, false, true);
+            }
+            String left = Prefs.fmtTime(remaining(), true, true) + " left";
+            if (mode == Prefs.MODE_POMODORO) {
+                String what = phase == 0 ? "Focus " + round + "/" + roundsBeforeLong
+                        : (phase == 1 ? "Break" : "Long break");
+                return "Pomodoro " + what + " · " + left;
+            }
+            return "Timer · " + left;
+        }
+    }
+
+    private Resume() {
+    }
+
+    static void clear(SharedPreferences p) {
+        p.edit().remove("rs_mode").apply();
+    }
+
+    /** Saves the state, or clears it when there is nothing worth resuming. */
+    static void save(SharedPreferences p, int mode, long el, long total, int phase, int round, int cycle) {
+        boolean worth;
+        if (mode == Prefs.MODE_STOPWATCH) {
+            worth = el >= 10000L;
+        } else if (mode == Prefs.MODE_COUNTDOWN || mode == Prefs.MODE_POMODORO) {
+            worth = total - el >= 5000L && (el >= 10000L || round > 1 || phase != 0 || cycle > 1);
+        } else {
+            worth = false;
+        }
+        if (!worth) {
+            clear(p);
+            return;
+        }
+        p.edit().putInt("rs_mode", mode).putLong("rs_el", el).putLong("rs_total", total)
+                .putInt("rs_phase", phase).putInt("rs_round", round).putInt("rs_cycle", cycle)
+                .putLong("rs_wall", System.currentTimeMillis()).apply();
+    }
+
+    /** The saved timer, or null when there is none or it is too old. */
+    static Snap load(SharedPreferences p) {
+        if (!p.contains("rs_mode")) return null;
+        Snap s = new Snap();
+        s.mode = p.getInt("rs_mode", Prefs.MODE_COUNTDOWN);
+        s.el = p.getLong("rs_el", 0L);
+        s.total = p.getLong("rs_total", 0L);
+        s.phase = p.getInt("rs_phase", 0);
+        s.round = p.getInt("rs_round", 1);
+        s.cycle = p.getInt("rs_cycle", 1);
+        s.wall = p.getLong("rs_wall", 0L);
+        long age = System.currentTimeMillis() - s.wall;
+        long max = s.mode == Prefs.MODE_STOPWATCH ? MAX_AGE_STOPWATCH : MAX_AGE_TIMER;
+        if (age < 0L || age > max) return null;
+        if (s.mode != Prefs.MODE_STOPWATCH && s.remaining() < 5000L) return null;
+        return s;
     }
 }
 FLOATY_EOF
