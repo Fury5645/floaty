@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.18'
+        versionName '1.20'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -123,6 +123,12 @@ cat > 'app/src/main/AndroidManifest.xml' <<'FLOATY_EOF'
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="floating_timer_overlay" />
         </service>
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="${applicationId}.apk"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
     </application>
 </manifest>
 FLOATY_EOF
@@ -736,6 +742,7 @@ class BubbleView extends View {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/ColorSlider.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -825,6 +832,7 @@ class ColorSlider extends View {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/FloatingService.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -913,6 +921,8 @@ public class FloatingService extends Service {
     private static final int PHASE_SHORT = 1;
     private static final int PHASE_LONG = 2;
     private static final int BREAK_COLOR = 0xFF5BD6A0;
+    private static final int WARN_YELLOW = 0xFFFFC83D;
+    private static final int WARN_RED = 0xFFFF4D4D;
 
     private WindowManager wm;
     private SharedPreferences prefs;
@@ -952,6 +962,8 @@ public class FloatingService extends Service {
     private long lastMotionAt;
     private long motionWinStart;
     private int motionHits;
+    private float lastAx, lastAy, lastAz;
+    private boolean haveAcc;
     private boolean sensing;
     private SensorManager sensorManager;
 
@@ -977,8 +989,12 @@ public class FloatingService extends Service {
             float x = e.values[0];
             float y = e.values[1];
             float z = e.values[2];
-            double mag = Math.sqrt(x * x + y * y + z * z);
-            if (Math.abs(mag - SensorManager.GRAVITY_EARTH) > 3.0) {
+            // Change between samples, so it works the same in any orientation.
+            float dx = x - lastAx, dy = y - lastAy, dz = z - lastAz;
+            boolean had = haveAcc;
+            lastAx = x; lastAy = y; lastAz = z; haveAcc = true;
+            double jerk = Math.sqrt(dx * dx + dy * dy + dz * dz);
+            if (had && jerk > 2.2) {
                 long t = SystemClock.elapsedRealtime();
                 if (t - motionWinStart > 1500L) {
                     motionWinStart = t;
@@ -1272,6 +1288,28 @@ public class FloatingService extends Service {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (bubble == null || bubbleLp == null || wm == null) return;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        if (lastScrW > 0 && lastScrH > 0) {
+            bubbleLp.x = Math.round(bubbleLp.x * (float) dm.widthPixels / lastScrW);
+            bubbleLp.y = Math.round(bubbleLp.y * (float) dm.heightPixels / lastScrH);
+        }
+        lastScrW = dm.widthPixels;
+        lastScrH = dm.heightPixels;
+        bubbleLp.x = Math.max(0, Math.min(bubbleLp.x, dm.widthPixels - bubble.widthPx()));
+        bubbleLp.y = Math.max(0, Math.min(bubbleLp.y, dm.heightPixels - bubble.heightPx()));
+        try {
+            wm.updateViewLayout(bubble, bubbleLp);
+        } catch (Exception ignored) {
+        }
+        prefs.edit().putInt(Prefs.POS_X, bubbleLp.x).putInt(Prefs.POS_Y, bubbleLp.y).apply();
+    }
+
+    private int lastScrW, lastScrH;
+
     private void createBubble() {
         bubble = new BubbleView(this);
         bubble.applyPrefs(prefs);
@@ -1297,6 +1335,8 @@ public class FloatingService extends Service {
         }
         bubbleLp.x = Math.max(0, Math.min(x, dm.widthPixels - bw));
         bubbleLp.y = Math.max(0, Math.min(y, dm.heightPixels - bh));
+        lastScrW = dm.widthPixels;
+        lastScrH = dm.heightPixels;
 
         bubble.setOnTouchListener(new View.OnTouchListener() {
             @Override
@@ -1580,6 +1620,7 @@ public class FloatingService extends Service {
         if (want && !sensing && sensorManager != null) {
             Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             if (acc != null) {
+                haveAcc = false;
                 sensing = sensorManager.registerListener(motionListener, acc, SensorManager.SENSOR_DELAY_UI);
             }
         } else if (!want && sensing) {
@@ -1784,6 +1825,7 @@ public class FloatingService extends Service {
         String lbl = null;
         float prog = -1f;
         int ringOverride = 0;
+        long warnRem = -1L;
 
         if (mode == Prefs.MODE_CLOCK) {
             if (Prefs.getInt(prefs, Prefs.LOOK) == 1) {
@@ -1820,6 +1862,7 @@ public class FloatingService extends Service {
                 if (rem < 0L) rem = 0L;
                 text = Prefs.fmtTime(rem, true, timerSecs);
                 prog = totalMs > 0L ? rem / (float) totalMs : 0f;
+                warnRem = rem;
                 lbl = alarming ? "DONE" : (timerRunning ? null : pausedLabel());
             } else {
                 long rem = totalMs - el;
@@ -1831,6 +1874,7 @@ public class FloatingService extends Service {
                 if (rem < 0L) rem = 0L;
                 text = Prefs.fmtTime(rem, true, timerSecs);
                 prog = totalMs > 0L ? rem / (float) totalMs : 0f;
+                warnRem = rem;
                 if (!timerRunning) {
                     lbl = waitingStart ? "TAP TO START" : pausedLabel();
                 } else if (phase == PHASE_WORK) {
@@ -1847,6 +1891,9 @@ public class FloatingService extends Service {
             }
         }
 
+        if (timerRunning && !alarming && warnRem > 0L && warnRem <= 15000L) {
+            ringOverride = ((now / 500L) % 2L == 0L) ? WARN_YELLOW : WARN_RED;
+        }
         boolean flash = alarming && ((now / 500L) % 2L == 0L);
         if (mode == Prefs.MODE_POMODORO && now < resetArmUntil) lbl = "HOLD AGAIN: RESET ALL";
         long skipLeft = (mode == Prefs.MODE_POMODORO && phase != PHASE_WORK && !alarming) ? skipUntil - now : 0L;
@@ -1937,6 +1984,7 @@ public class FloatingService extends Service {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/FlowLayout.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -2009,6 +2057,7 @@ class FlowLayout extends ViewGroup {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/GuideActivity.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -2181,6 +2230,7 @@ public class GuideActivity extends Activity {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/MainActivity.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -3822,6 +3872,7 @@ public class MainActivity extends Activity {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/Prefs.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -4023,6 +4074,7 @@ final class Prefs {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/Presets.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -4160,6 +4212,7 @@ final class Presets {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/SettingsActivity.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -4220,7 +4273,7 @@ public class SettingsActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         LinearLayout box = ui.vertical();
-        box.setPadding(ui.dp(16), 0, ui.dp(16), ui.dp(24));
+        box.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24));
         sv.addView(box, new FrameLayout.LayoutParams(MATCH, WRAP));
         column.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
@@ -4332,6 +4385,14 @@ public class SettingsActivity extends Activity {
                             + "https://github.com/Fury5645/floaty/releases/latest");
                     startActivity(Intent.createChooser(s, "Share Watchu"));
                 }));
+        lk.addView(linkRow(R.drawable.ic_download, "Share app file (APK)", "Send the installed app to a friend directly",
+                v -> {
+                    Intent s = new Intent(Intent.ACTION_SEND);
+                    s.setType("application/vnd.android.package-archive");
+                    s.putExtra(Intent.EXTRA_STREAM, ApkProvider.uri(getPackageName()));
+                    s.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(Intent.createChooser(s, "Share Watchu app"));
+                }));
         box.addView(ui.text("Developed by SS", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
 
         setContentView(frame);
@@ -4419,6 +4480,7 @@ public class SettingsActivity extends Activity {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/Ui.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -4762,6 +4824,7 @@ cat > 'app/src/main/res/drawable/ic_back.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_check.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4778,6 +4841,7 @@ cat > 'app/src/main/res/drawable/ic_check.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_download.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4794,6 +4858,7 @@ cat > 'app/src/main/res/drawable/ic_download.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_edit.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4810,6 +4875,7 @@ cat > 'app/src/main/res/drawable/ic_edit.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_fg.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4839,6 +4905,7 @@ cat > 'app/src/main/res/drawable/ic_fg.xml' <<'FLOATY_EOF'
         android:pathData="M63.66,38.88 a3.78,3.78 0 1,0 7.56,0 a3.78,3.78 0 1,0 -7.56,0" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_gear.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4855,6 +4922,7 @@ cat > 'app/src/main/res/drawable/ic_gear.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_help.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4871,6 +4939,7 @@ cat > 'app/src/main/res/drawable/ic_help.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_logo.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4903,6 +4972,7 @@ cat > 'app/src/main/res/drawable/ic_logo.xml' <<'FLOATY_EOF'
         android:pathData="M21.5,10.5 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_mail.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4919,6 +4989,7 @@ cat > 'app/src/main/res/drawable/ic_mail.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_nav_stats.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4935,6 +5006,7 @@ cat > 'app/src/main/res/drawable/ic_nav_stats.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_nav_style.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4951,6 +5023,7 @@ cat > 'app/src/main/res/drawable/ic_nav_style.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_nav_timer.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4967,6 +5040,7 @@ cat > 'app/src/main/res/drawable/ic_nav_timer.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_play.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4979,6 +5053,7 @@ cat > 'app/src/main/res/drawable/ic_play.xml' <<'FLOATY_EOF'
         android:pathData="M8,5 v14 l11,-7 z" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_plus.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -4995,6 +5070,7 @@ cat > 'app/src/main/res/drawable/ic_plus.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_shape_circle.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5011,6 +5087,7 @@ cat > 'app/src/main/res/drawable/ic_shape_circle.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_shape_pill.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5027,6 +5104,7 @@ cat > 'app/src/main/res/drawable/ic_shape_pill.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_shape_squircle.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5043,6 +5121,7 @@ cat > 'app/src/main/res/drawable/ic_shape_squircle.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_shield.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5059,6 +5138,7 @@ cat > 'app/src/main/res/drawable/ic_shield.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_stop.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5071,6 +5151,7 @@ cat > 'app/src/main/res/drawable/ic_stop.xml' <<'FLOATY_EOF'
         android:pathData="M7,7 h10 v10 H7 z" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/wm_main.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5083,6 +5164,7 @@ cat > 'app/src/main/res/drawable/wm_main.xml' <<'FLOATY_EOF'
         android:pathData="M1028 58 845 760H638L526 298L410 760H203L25 58H208L309 569L434 58H622L742 569L844 58ZM1326 194Q1385 194 1429.5 218Q1474 242 1498 281V202H1669V760H1498V681Q1473 720 1428.5 744Q1384 768 1325 768Q1257 768 1201 732.5Q1145 697 1112.5 631.5Q1080 566 1080 480Q1080 394 1112.5 329Q1145 264 1201 229Q1257 194 1326 194ZM1376 343Q1325 343 1289.5 379.5Q1254 416 1254 480Q1254 544 1289.5 581.5Q1325 619 1376 619Q1427 619 1462.5 582Q1498 545 1498 481Q1498 417 1462.5 380Q1427 343 1376 343ZM2104 615V760H2017Q1924 760 1872 714.5Q1820 669 1820 566V344H1752V202H1820V66H1991V202H2103V344H1991V568Q1991 593 2003 604Q2015 615 2043 615ZM2445 194Q2550 194 2620.5 249Q2691 304 2713 404H2531Q2508 340 2442 340Q2395 340 2367 376.5Q2339 413 2339 481Q2339 549 2367 585.5Q2395 622 2442 622Q2508 622 2531 558H2713Q2691 656 2620 712Q2549 768 2445 768Q2363 768 2299.5 733Q2236 698 2200.5 633Q2165 568 2165 481Q2165 394 2200.5 329Q2236 264 2299.5 229Q2363 194 2445 194ZM3359 434V760H3189V457Q3189 401 3160 370Q3131 339 3082 339Q3033 339 3004 370Q2975 401 2975 457V760H2804V20H2975V277Q3001 240 3046 218Q3091 196 3147 196Q3243 196 3301 259.5Q3359 323 3359 434Z" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/wm_u.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5112,6 +5194,7 @@ cat > 'app/src/main/res/values/strings.xml' <<'FLOATY_EOF'
     <string name="widget_desc">Progress today, weekly change, exam countdown and quick-start buttons</string>
 </resources>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_sound_off.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5128,6 +5211,7 @@ cat > 'app/src/main/res/drawable/ic_sound_off.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_sound_on.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5144,6 +5228,7 @@ cat > 'app/src/main/res/drawable/ic_sound_on.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_vib_off.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5160,6 +5245,7 @@ cat > 'app/src/main/res/drawable/ic_vib_off.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_vib_on.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5176,6 +5262,7 @@ cat > 'app/src/main/res/drawable/ic_vib_on.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/DeskActivity.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -5498,6 +5585,7 @@ public class DeskActivity extends Activity {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_desk.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -5514,6 +5602,7 @@ cat > 'app/src/main/res/drawable/ic_desk.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/ReportCard.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -5708,6 +5797,7 @@ final class ReportCard {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/RingView.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -5772,6 +5862,7 @@ final class RingView extends View {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/Stats.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -6036,6 +6127,7 @@ final class Stats {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/QuickStartActivity.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -6107,6 +6199,7 @@ public class QuickStartActivity extends Activity {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/Charts.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -6430,6 +6523,7 @@ final class Charts {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/QuickTileService.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -6506,6 +6600,7 @@ public class QuickTileService extends TileService {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/StockView.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -6546,6 +6641,7 @@ final class StockView extends View {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/WatchuWidget.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -6659,6 +6755,7 @@ public class WatchuWidget extends AppWidgetProvider {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/WhatsNew.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -6669,15 +6766,20 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 18;
+    static final int VERSION = 20;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Last 15 seconds: the timer flashes yellow and red before a focus, break or countdown ends.\n\n"
+                    + "\u2022 Settings: Share app file (APK) sends the installed app straight to a friend.",
+            "\u2022 Fixed: the timer bubble no longer disappears after rotating the screen.\n\n"
+                    + "\u2022 Fixed: motion pause now works in landscape and on tablets.\n\n"
+                    + "\u2022 Settings: a little more room at the screen edges.",
             "\u2022 Resume: stop a timer, or let Android close it, and Watchu offers to continue it from the "
                     + "Timer tab.\n\n"
                     + "\u2022 Motion pause now reacts only to big movement. Motion and screen-off pauses stay "
@@ -6712,6 +6814,8 @@ final class WhatsNew {
                     + "\u2022 A shorter tutorial, and a More tips page in Settings."};
 
     private static final String TIPS = ""
+            + "\u2022 The bubble flashes yellow and red in the last 15 seconds of a countdown. Breaks are green.\n\n"
+            + "\u2022 Settings > Share app file (APK) sends the app to a friend without internet.\n\n"
             + "\u2022 If a timer was stopped, the Timer tab shows Resume for a few hours.\n\n"
             + "\u2022 A paused timer shows PAUSED, MOTION or SCREEN OFF. Tap the bubble to continue.\n\n"
             + "\u2022 Pomodoro breaks are capped (a fifth of focus for short ones). For longer rests use "
@@ -6773,6 +6877,7 @@ final class WhatsNew {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/ic_tile.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -6789,6 +6894,7 @@ cat > 'app/src/main/res/drawable/ic_tile.xml' <<'FLOATY_EOF'
         android:strokeWidth="2" />
 </vector>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/widget_bg.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
@@ -6797,6 +6903,7 @@ cat > 'app/src/main/res/drawable/widget_bg.xml' <<'FLOATY_EOF'
     <corners android:radius="20dp" />
 </shape>
 FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
 cat > 'app/src/main/res/drawable/widget_btn.xml' <<'FLOATY_EOF'
 <?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
@@ -6895,6 +7002,7 @@ cat > 'app/src/main/res/xml/widget_info.xml' <<'FLOATY_EOF'
     android:updatePeriodMillis="1800000"
     android:widgetCategory="home_screen" />
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/WidgetArt.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -7149,6 +7257,7 @@ final class WidgetArt {
     }
 }
 FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/Resume.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -7230,6 +7339,79 @@ final class Resume {
         if (age < 0L || age > max) return null;
         if (s.mode != Prefs.MODE_STOPWATCH && s.remaining() < 5000L) return null;
         return s;
+    }
+}
+FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
+cat > 'app/src/main/java/com/floaty/timer/ApkProvider.java' <<'FLOATY_EOF'
+package com.floaty.timer;
+
+import android.content.ContentProvider;
+import android.content.ContentValues;
+import android.database.Cursor;
+import android.database.MatrixCursor;
+import android.net.Uri;
+import android.os.ParcelFileDescriptor;
+import android.provider.OpenableColumns;
+
+import java.io.File;
+import java.io.FileNotFoundException;
+
+/** Hands the installed Watchu APK to the share sheet. Nothing is copied or sent anywhere by Watchu itself. */
+public final class ApkProvider extends ContentProvider {
+    static final String NAME = "Watchu.apk";
+
+    static Uri uri(String pkg) {
+        return Uri.parse("content://" + pkg + ".apk/" + NAME);
+    }
+
+    private File apk() {
+        return new File(getContext().getApplicationInfo().sourceDir);
+    }
+
+    @Override
+    public boolean onCreate() {
+        return true;
+    }
+
+    @Override
+    public ParcelFileDescriptor openFile(Uri u, String mode) throws FileNotFoundException {
+        if (!"r".equals(mode)) throw new FileNotFoundException("read only");
+        return ParcelFileDescriptor.open(apk(), ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    @Override
+    public Cursor query(Uri u, String[] projection, String sel, String[] args, String sort) {
+        String[] cols = projection != null ? projection
+                : new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
+        MatrixCursor c = new MatrixCursor(cols);
+        Object[] row = new Object[cols.length];
+        for (int i = 0; i < cols.length; i++) {
+            if (OpenableColumns.DISPLAY_NAME.equals(cols[i])) row[i] = NAME;
+            else if (OpenableColumns.SIZE.equals(cols[i])) row[i] = apk().length();
+        }
+        c.addRow(row);
+        return c;
+    }
+
+    @Override
+    public String getType(Uri u) {
+        return "application/vnd.android.package-archive";
+    }
+
+    @Override
+    public Uri insert(Uri u, ContentValues v) {
+        return null;
+    }
+
+    @Override
+    public int delete(Uri u, String s, String[] a) {
+        return 0;
+    }
+
+    @Override
+    public int update(Uri u, ContentValues v, String s, String[] a) {
+        return 0;
     }
 }
 FLOATY_EOF
