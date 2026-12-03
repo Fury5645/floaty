@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.22'
+        versionName '1.23'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -1071,7 +1071,57 @@ public class FloatingService extends Service {
             if (d > 0L && d < 86400000L) statAcc += d;
         }
         lastStatE = now;
+        logSync();
         if (statAcc >= 10000L) flushStats();
+    }
+
+    private boolean logActive = false;
+    private long pausedSince = 0L;
+    private long lastLogWall = 0L;
+    private int pType = 0;
+    private long pStart = 0L;
+    private long pEnd = 0L;
+
+    /** Kind of stretch the timer has just been in: 1 focus, 2 break, 3 paused, 0 nothing to record. */
+    private int segType() {
+        if (mode == Prefs.MODE_CLOCK || alarming) return 0;
+        if (timerRunning) {
+            logActive = true;
+            pausedSince = 0L;
+            return statCounts() ? SessionLog.FOCUS : SessionLog.BREAK;
+        }
+        if (!logActive) return 0;
+        long now = SystemClock.elapsedRealtime();
+        if (pausedSince == 0L) pausedSince = now;
+        if (now - pausedSince > 1800000L) {
+            logActive = false;
+            return 0;
+        }
+        return SessionLog.PAUSE;
+    }
+
+    private void logSync() {
+        long w = System.currentTimeMillis();
+        int t = segType();
+        if (lastLogWall != 0L && t != 0 && w >= lastLogWall && w - lastLogWall < 86400000L) {
+            if (pType == t && pEnd == lastLogWall) {
+                pEnd = w;
+            } else {
+                flushLog();
+                pType = t;
+                pStart = lastLogWall;
+                pEnd = w;
+            }
+            if (pEnd - pStart >= 10000L) flushLog();
+        } else {
+            flushLog();
+        }
+        lastLogWall = w;
+    }
+
+    private void flushLog() {
+        if (pType != 0 && pEnd - pStart >= 1000L) SessionLog.add(prefs, pType, pStart, pEnd);
+        pType = 0;
     }
 
     private void flushStats() {
@@ -1165,6 +1215,7 @@ public class FloatingService extends Service {
         handler.removeCallbacks(tick);
         statSync();
         flushStats();
+        flushLog();
         saveSnapshot();
         WatchuWidget.refresh(this);
         handler.removeCallbacks(longPress);
@@ -1589,6 +1640,8 @@ public class FloatingService extends Service {
     /** Back to the start, paused. */
     private void resetState() {
         statSync();
+        logActive = false;
+        pausedSince = 0L;
         screenPaused = false;
         motionPaused = false;
         accumulatedMs = mode == Prefs.MODE_STOPWATCH ? Prefs.getInt(prefs, Prefs.SW_START) * 1000L : 0L;
@@ -3553,6 +3606,8 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private int statsTab = 0;
+
     private void fillStats() {
         if (statsBox == null) return;
         statsBox.removeAllViews();
@@ -3567,8 +3622,295 @@ public class MainActivity extends Activity {
         final int run = Prefs.getInt(p, Prefs.STAR_RUN);
         final int thisWeek = Stats.sumDays(m, -6, 0);
         final int lastWeek = Stats.sumDays(m, -13, -7);
+
+        LinearLayout tabs = ui.segmented(new String[]{"Today", "This week", "This month"}, statsTab, t -> {
+            statsTab = t;
+            fillStats();
+        });
+        statsBox.addView(tabs, lp(MATCH, WRAP, 0, 4, 0, 12));
+        if (statsTab == 0) {
+            statsToday(m, goalMin, goal, today, streak, stars, run);
+        } else if (statsTab == 1) {
+            statsWeek(m, goal, thisWeek, lastWeek);
+        } else {
+            statsMonth(m, goal, streak, stars, run, thisWeek);
+        }
+
+        LinearLayout share = ui.horizontal();
+        share.setGravity(Gravity.CENTER);
+        share.setBackground(ui.rounded(ui.primary, 14));
+        share.setPadding(dp(16), dp(14), dp(16), dp(14));
+        TextView st = ui.medium("Share report card", 16, ui.onPrimary);
+        share.addView(st);
+        share.setOnClickListener(v -> shareReport(goal, today, streak, stars, run, thisWeek, lastWeek, m));
+        addStat(share, lp(MATCH, WRAP, 0, 0, 0, 8), 1);
+    }
+
+    private LinearLayout legendItem(String value, String label, int color) {
+        LinearLayout col = ui.vertical();
+        col.setGravity(Gravity.CENTER);
+        col.addView(ui.medium(value, 18, color));
+        col.addView(ui.text("\u25CF " + label, 12, ui.variant));
+        return col;
+    }
+
+    private void statsToday(java.util.TreeMap<Integer, Integer> m, final int goalMin, int goal, int today,
+                            int streak, int stars, int run) {
         final int green = 0xFF6FD3A0;
-        final int red = 0xFFE5707E;
+        LinearLayout c1 = card();
+        c1.setPadding(dp(16), dp(12), dp(16), dp(14));
+        LinearLayout head = ui.horizontal();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(ui.medium("Today", 14, ui.variant), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        TextView goalChip = ui.chip("Goal " + Stats.dur(goal) + "  \u25BE", false, true);
+        goalChip.setOnClickListener(v -> pickGoal(goalMin));
+        head.addView(goalChip);
+        c1.addView(head, lp(MATCH, WRAP, 0, 0, 0, 8));
+        RingView ring = new RingView(this);
+        ring.frac = goal > 0 ? today / (float) goal : 0f;
+        ring.big = Stats.dur(today);
+        ring.small = "of " + Stats.dur(goal);
+        ring.trackColor = ui.line;
+        ring.arcColor = Charts.status(today, goal);
+        ring.textColor = ui.onSurface;
+        ring.subColor = ui.variant;
+        c1.addView(ring, lp(dp(170), dp(170), 0, 0, 0, 6));
+        ((LinearLayout.LayoutParams) ring.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
+        TextView msg = ui.text(today >= goal ? "Goal reached today. Nice work."
+                : Stats.dur(goal - today) + " to go", 14, Charts.status(today, goal));
+        msg.setGravity(Gravity.CENTER);
+        c1.addView(msg, lp(MATCH, WRAP, 0, 0, 0, 0));
+        addStat(c1, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
+
+        SessionLog.Day d = SessionLog.day(p, 0);
+        LinearLayout c2 = card();
+        c2.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout three = ui.horizontal();
+        LinearLayout a = ui.vertical();
+        a.setGravity(Gravity.CENTER);
+        a.addView(ui.text("Sessions", 13, ui.variant));
+        a.addView(ui.medium(String.valueOf(d.sessions), 22, ui.onSurface));
+        LinearLayout b = ui.vertical();
+        b.setGravity(Gravity.CENTER);
+        b.addView(ui.text("Average", 13, ui.variant));
+        b.addView(ui.medium(d.sessions > 0 ? Stats.durShort(d.avg) : "-", 22, ui.onSurface));
+        LinearLayout c = ui.vertical();
+        c.setGravity(Gravity.CENTER);
+        c.addView(ui.text("Longest", 13, ui.variant));
+        c.addView(ui.medium(d.sessions > 0 ? Stats.durShort(d.longest) : "-", 22, ui.onSurface));
+        three.addView(a, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        three.addView(b, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        three.addView(c, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        c2.addView(three);
+        if (d.sessions == 0) {
+            TextView none = ui.text("Sessions of a minute or more show up here once you run a timer.", 12, ui.variant);
+            none.setGravity(Gravity.CENTER);
+            c2.addView(none, lp(MATCH, WRAP, 0, 8, 0, 0));
+        }
+        addStat(c2, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
+
+        LinearLayout c3 = card();
+        c3.setPadding(dp(16), dp(12), dp(16), dp(14));
+        c3.addView(ui.medium("Your day", 14, ui.variant), lp(MATCH, WRAP, 0, 0, 0, 8));
+        DayDialView dial = new DayDialView(this);
+        dial.segs = d.segs;
+        dial.focusColor = ui.primary;
+        dial.breakColor = Charts.GREEN;
+        dial.pauseColor = Charts.MUTED;
+        dial.trackColor = ui.line;
+        dial.textColor = ui.onSurface;
+        dial.subColor = ui.variant;
+        java.util.Calendar nowC = java.util.Calendar.getInstance();
+        dial.nowSec = nowC.get(java.util.Calendar.HOUR_OF_DAY) * 3600 + nowC.get(java.util.Calendar.MINUTE) * 60
+                + nowC.get(java.util.Calendar.SECOND);
+        dial.big = Stats.durShort(d.focus);
+        dial.small = "focus";
+        c3.addView(dial, lp(dp(210), dp(210), 0, 0, 0, 8));
+        ((LinearLayout.LayoutParams) dial.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
+        LinearLayout leg = ui.horizontal();
+        leg.addView(legendItem(Stats.durShort(d.focus), "Focus", ui.primary), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        leg.addView(legendItem(Stats.durShort(d.brk), "Break", Charts.GREEN), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        leg.addView(legendItem(Stats.durShort(d.pause), "Paused", Charts.MUTED), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        c3.addView(leg);
+        c3.addView(ui.text("The dial is a 24 hour clock: 12a at the top, 12p at the bottom. The mark is now.", 12,
+                ui.variant), lp(MATCH, WRAP, 0, 8, 0, 0));
+        addStat(c3, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
+
+        addStat(streakCard(streak, stars, run), lp(MATCH, WRAP, 0, 0, 0, 12), 1);
+    }
+
+    private LinearLayout streakCard(int streak, int stars, int run) {
+        LinearLayout c2 = card();
+        c2.setPadding(dp(16), dp(14), dp(16), dp(14));
+        LinearLayout two = ui.horizontal();
+        LinearLayout colA = ui.vertical();
+        colA.setGravity(Gravity.CENTER);
+        colA.addView(ui.text("Streak", 13, ui.variant));
+        colA.addView(ui.medium(streak + (streak == 1 ? " day" : " days"), 22, ui.onSurface));
+        LinearLayout colB = ui.vertical();
+        colB.setGravity(Gravity.CENTER);
+        colB.addView(ui.text("Stars", 13, ui.variant));
+        colB.addView(ui.medium("\u2605 " + stars, 22, 0xFFD8A67C));
+        colB.addView(ui.text(run + " of 10 days toward the next", 12, ui.variant));
+        two.addView(colA, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        two.addView(colB, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        c2.addView(two);
+        return c2;
+    }
+
+    private void statsWeek(java.util.TreeMap<Integer, Integer> m, int goal, int thisWeek, int lastWeek) {
+        final int wkPct = Stats.weekPct(thisWeek, lastWeek);
+        final int wkCol = Charts.trend(wkPct);
+        int[] last7 = Stats.lastDays(m, 7);
+        int[] goals7 = Stats.goalsLast(p, 7);
+        int met = 0;
+        for (int i = 0; i < 7; i++) if (last7[i] >= goals7[i]) met++;
+
+        LinearLayout c4 = card();
+        c4.setPadding(dp(16), dp(12), dp(16), dp(12));
+        c4.addView(ui.medium("This week vs last week", 14, ui.variant), lp(MATCH, WRAP, 0, 0, 0, 6));
+        String wkText = wkPct == Stats.NO_PCT ? "New"
+                : (wkPct > 0 ? "\u25B2 " : wkPct < 0 ? "\u25BC " : "") + Stats.pctText(wkPct);
+        c4.addView(ui.medium(wkText, 22, wkCol));
+        c4.addView(ui.text("This week " + Stats.dur(thisWeek) + "  \u00B7  Last week " + Stats.dur(lastWeek),
+                13, ui.variant), lp(MATCH, WRAP, 0, 2, 0, 8));
+        int avg = thisWeek / 7;
+        LinearLayout two = ui.horizontal();
+        LinearLayout a = ui.vertical();
+        a.setGravity(Gravity.CENTER);
+        a.addView(ui.text("Daily average", 13, ui.variant));
+        a.addView(ui.medium(Stats.durShort(avg), 20, Charts.status(avg, goal)));
+        LinearLayout b = ui.vertical();
+        b.setGravity(Gravity.CENTER);
+        b.addView(ui.text("Days on goal", 13, ui.variant));
+        b.addView(ui.medium(met + " of 7", 20, Charts.status(met, 7)));
+        two.addView(a, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        two.addView(b, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        c4.addView(two);
+        addStat(c4, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
+
+        LinearLayout cb = card();
+        cb.setPadding(dp(16), dp(12), dp(16), dp(12));
+        cb.addView(ui.medium("Last 7 days", 14, ui.variant), lp(MATCH, WRAP, 0, 0, 0, 8));
+        BarsView bars = new BarsView(this);
+        bars.secs = last7;
+        bars.goals = goals7;
+        bars.labels = Stats.dayLabels(7, 1);
+        bars.textColor = ui.variant;
+        bars.textStrong = ui.onSurface;
+        bars.lineColor = ui.line;
+        cb.addView(bars, lp(MATCH, dp(200), 0, 0, 0, 6));
+        cb.addView(ui.text("Green: goal met. Amber: half or more. Red: under half. Dashed line: your goal.", 12,
+                ui.variant));
+        addStat(cb, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
+
+        LinearLayout c3 = card();
+        c3.setPadding(dp(16), dp(12), dp(16), dp(12));
+        LinearLayout h3 = ui.horizontal();
+        h3.setGravity(Gravity.CENTER_VERTICAL);
+        h3.addView(ui.medium("Last 14 days", 14, ui.variant), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        h3.addView(ui.medium(Stats.trendWord(wkPct), 13, wkCol));
+        c3.addView(h3, lp(MATCH, WRAP, 0, 0, 0, 8));
+        StockView sv = new StockView(this);
+        sv.goalSec = goal;
+        sv.secs = Stats.lastDays(m, 14);
+        sv.goals = Stats.goalsLast(p, 14);
+        sv.surface = ui.container;
+        sv.textColor = ui.variant;
+        sv.textStrong = ui.onSurface;
+        c3.addView(sv, lp(MATCH, dp(220), 0, 0, 0, 0));
+        addStat(c3, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
+    }
+
+    private void statsMonth(java.util.TreeMap<Integer, Integer> m, int goal, int streak, int stars, int run,
+                            int thisWeek) {
+        java.util.Calendar now = java.util.Calendar.getInstance();
+        int days = now.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
+        int todayDom = now.get(java.util.Calendar.DAY_OF_MONTH);
+        int monthTotal = 0;
+        int met = 0;
+        int active = 0;
+        for (int dom = 1; dom <= todayDom; dom++) {
+            java.util.Calendar dc = java.util.Calendar.getInstance();
+            dc.set(java.util.Calendar.DAY_OF_MONTH, dom);
+            int sec = Stats.secs(m, dc);
+            monthTotal += sec;
+            if (sec > 0) active++;
+            if (sec >= Stats.goalSecAt(p, Stats.key(dc))) met++;
+        }
+
+        LinearLayout c5 = card();
+        c5.setPadding(dp(12), dp(12), dp(12), dp(12));
+        c5.addView(ui.medium(new SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(now.getTime()),
+                14, ui.variant), lp(MATCH, WRAP, 4, 0, 0, 6));
+        LinearLayout sum = ui.horizontal();
+        LinearLayout sa = ui.vertical();
+        sa.setGravity(Gravity.CENTER);
+        sa.addView(ui.text("Total", 13, ui.variant));
+        sa.addView(ui.medium(Stats.durShort(monthTotal), 20, ui.onSurface));
+        LinearLayout sb = ui.vertical();
+        sb.setGravity(Gravity.CENTER);
+        sb.addView(ui.text("Days on goal", 13, ui.variant));
+        sb.addView(ui.medium(met + " of " + todayDom, 20, Charts.status(met, todayDom)));
+        LinearLayout sc = ui.vertical();
+        sc.setGravity(Gravity.CENTER);
+        sc.addView(ui.text("Active days", 13, ui.variant));
+        sc.addView(ui.medium(active + " of " + todayDom, 20, ui.onSurface));
+        sum.addView(sa, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        sum.addView(sb, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        sum.addView(sc, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        c5.addView(sum, lp(MATCH, WRAP, 0, 0, 0, 10));
+        String[] dn = {"M", "T", "W", "T", "F", "S", "S"};
+        LinearLayout hrow = ui.horizontal();
+        for (String d : dn) {
+            TextView t = ui.text(d, 12, ui.variant);
+            t.setGravity(Gravity.CENTER);
+            hrow.addView(t, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        }
+        c5.addView(hrow, lp(MATCH, WRAP, 0, 0, 0, 4));
+        java.util.Calendar first = java.util.Calendar.getInstance();
+        first.set(java.util.Calendar.DAY_OF_MONTH, 1);
+        int lead = (first.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;
+        LinearLayout row = null;
+        for (int i = 0; i < lead + days; i++) {
+            if (i % 7 == 0) {
+                row = ui.horizontal();
+                c5.addView(row, lp(MATCH, WRAP, 0, 0, 0, 4));
+            }
+            int dom = i - lead + 1;
+            TextView t = ui.text(dom >= 1 ? String.valueOf(dom) : "", 13, ui.variant);
+            t.setGravity(Gravity.CENTER);
+            if (dom >= 1 && dom <= todayDom) {
+                java.util.Calendar dc = java.util.Calendar.getInstance();
+                dc.set(java.util.Calendar.DAY_OF_MONTH, dom);
+                int key = Stats.key(dc);
+                int sec = Stats.secs(m, dc);
+                boolean tracked = !m.isEmpty() && key >= m.firstKey();
+                int st = Charts.status(sec, Stats.goalSecAt(p, key));
+                int fill = 0x00000000;
+                int txt = ui.onSurface;
+                if (tracked && (dom < todayDom || sec > 0)) {
+                    if (st == Charts.GREEN) {
+                        fill = ui.greenC;
+                        txt = ui.onGreenC;
+                    } else {
+                        fill = Charts.alpha(st, 0x55);
+                    }
+                }
+                if (dom == todayDom) {
+                    t.setBackground(ui.outlined(fill, ui.primary, 10));
+                } else if (fill != 0) {
+                    t.setBackground(ui.rounded(fill, 10));
+                }
+                t.setTextColor(txt);
+            }
+            row.addView(t, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        }
+        c5.addView(ui.text("Green: goal met. Amber: half or more. Red: under half.", 12, ui.variant),
+                lp(MATCH, WRAP, 4, 6, 0, 0));
+        addStat(c5, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
+
+        addStat(streakCard(streak, stars, run), lp(MATCH, WRAP, 0, 0, 0, 12), 1);
 
         // exam countdown
         int examKey = p.getInt(Prefs.EXAM_DATE, 0);
@@ -3614,145 +3956,6 @@ public class MainActivity extends Activity {
             cx.addView(er);
         }
         addStat(cx, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
-
-        // today and goal
-        LinearLayout c1 = card();
-        c1.setPadding(dp(16), dp(12), dp(16), dp(14));
-        LinearLayout head = ui.horizontal();
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(ui.medium("Today", 14, ui.variant), new LinearLayout.LayoutParams(0, WRAP, 1f));
-        TextView goalChip = ui.chip("Goal " + Stats.dur(goal) + "  \u25BE", false, true);
-        goalChip.setOnClickListener(v -> pickGoal(goalMin));
-        head.addView(goalChip);
-        c1.addView(head, lp(MATCH, WRAP, 0, 0, 0, 8));
-        RingView ring = new RingView(this);
-        ring.frac = goal > 0 ? today / (float) goal : 0f;
-        ring.big = Stats.dur(today);
-        ring.small = "of " + Stats.dur(goal);
-        ring.trackColor = ui.line;
-        ring.arcColor = Charts.status(today, goal);
-        ring.textColor = ui.onSurface;
-        ring.subColor = ui.variant;
-        c1.addView(ring, lp(dp(170), dp(170), 0, 0, 0, 6));
-        ((LinearLayout.LayoutParams) ring.getLayoutParams()).gravity = Gravity.CENTER_HORIZONTAL;
-        TextView msg = ui.text(today >= goal ? "Goal reached today. Nice work."
-                : Stats.dur(goal - today) + " to go", 14, today >= goal ? green : ui.variant);
-        msg.setGravity(Gravity.CENTER);
-        c1.addView(msg, lp(MATCH, WRAP, 0, 0, 0, 0));
-        addStat(c1, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
-
-        // streak and stars
-        LinearLayout c2 = card();
-        c2.setPadding(dp(16), dp(14), dp(16), dp(14));
-        LinearLayout two = ui.horizontal();
-        LinearLayout colA = ui.vertical();
-        colA.setGravity(Gravity.CENTER);
-        colA.addView(ui.text("Streak", 13, ui.variant));
-        colA.addView(ui.medium(streak + (streak == 1 ? " day" : " days"), 22, ui.onSurface));
-        LinearLayout colB = ui.vertical();
-        colB.setGravity(Gravity.CENTER);
-        colB.addView(ui.text("Stars", 13, ui.variant));
-        colB.addView(ui.medium("\u2605 " + stars, 22, 0xFFD8A67C));
-        colB.addView(ui.text(run + " of 10 days toward the next", 12, ui.variant));
-        two.addView(colA, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        two.addView(colB, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        c2.addView(two);
-        addStat(c2, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
-
-        // last 14 days, stock style
-        final int wkPct = Stats.weekPct(thisWeek, lastWeek);
-        final int wkCol = Charts.trend(wkPct);
-        LinearLayout c3 = card();
-        c3.setPadding(dp(16), dp(12), dp(16), dp(12));
-        LinearLayout h3 = ui.horizontal();
-        h3.setGravity(Gravity.CENTER_VERTICAL);
-        h3.addView(ui.medium("Last 14 days", 14, ui.variant), new LinearLayout.LayoutParams(0, WRAP, 1f));
-        h3.addView(ui.medium(Stats.trendWord(wkPct), 13, wkCol));
-        c3.addView(h3, lp(MATCH, WRAP, 0, 0, 0, 8));
-        StockView sv = new StockView(this);
-        sv.goalSec = goal;
-        sv.secs = Stats.lastDays(m, 14);
-        sv.goals = Stats.goalsLast(p, 14);
-        sv.surface = ui.container;
-        sv.textColor = ui.variant;
-        sv.textStrong = ui.onSurface;
-        c3.addView(sv, lp(MATCH, dp(220), 0, 0, 0, 6));
-        c3.addView(ui.text("Green: goal met. Amber: half or more. Red: under half. Dashed line: your goal.", 12,
-                ui.variant));
-        addStat(c3, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
-
-        // this week vs last week
-        LinearLayout c4 = card();
-        c4.setPadding(dp(16), dp(12), dp(16), dp(12));
-        c4.addView(ui.medium("This week vs last week", 14, ui.variant), lp(MATCH, WRAP, 0, 0, 0, 6));
-        String wkText = wkPct == Stats.NO_PCT ? "New"
-                : (wkPct > 0 ? "\u25B2 " : wkPct < 0 ? "\u25BC " : "") + Stats.pctText(wkPct);
-        TextView wk = ui.medium(wkText, 22, wkCol);
-        c4.addView(wk);
-        c4.addView(ui.text("This week " + Stats.dur(thisWeek) + "  \u00B7  Last week " + Stats.dur(lastWeek),
-                13, ui.variant), lp(MATCH, WRAP, 0, 2, 0, 0));
-        addStat(c4, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
-
-        // month calendar
-        LinearLayout c5 = card();
-        c5.setPadding(dp(12), dp(12), dp(12), dp(12));
-        java.util.Calendar now = java.util.Calendar.getInstance();
-        c5.addView(ui.medium(new SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(now.getTime()),
-                14, ui.variant), lp(MATCH, WRAP, 4, 0, 0, 8));
-        String[] dn = {"M", "T", "W", "T", "F", "S", "S"};
-        LinearLayout hrow = ui.horizontal();
-        for (String d : dn) {
-            TextView t = ui.text(d, 12, ui.variant);
-            t.setGravity(Gravity.CENTER);
-            hrow.addView(t, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        }
-        c5.addView(hrow, lp(MATCH, WRAP, 0, 0, 0, 4));
-        java.util.Calendar first = java.util.Calendar.getInstance();
-        first.set(java.util.Calendar.DAY_OF_MONTH, 1);
-        int lead = (first.get(java.util.Calendar.DAY_OF_WEEK) + 5) % 7;
-        int days = now.getActualMaximum(java.util.Calendar.DAY_OF_MONTH);
-        int todayDom = now.get(java.util.Calendar.DAY_OF_MONTH);
-        int cell = 0;
-        LinearLayout row = null;
-        for (int i = 0; i < lead + days; i++) {
-            if (i % 7 == 0) {
-                row = ui.horizontal();
-                c5.addView(row, lp(MATCH, WRAP, 0, 0, 0, 4));
-            }
-            int dom = i - lead + 1;
-            TextView t = ui.text(dom >= 1 ? String.valueOf(dom) : "", 13, ui.variant);
-            t.setGravity(Gravity.CENTER);
-            if (dom >= 1) {
-                java.util.Calendar dc = java.util.Calendar.getInstance();
-                dc.set(java.util.Calendar.DAY_OF_MONTH, dom);
-                int sec = Stats.secs(m, dc);
-                if (dom < todayDom) {
-                    if (sec >= Stats.goalSecAt(p, Stats.key(dc))) {
-                        t.setBackground(ui.rounded(ui.greenC, 10));
-                        t.setTextColor(ui.onGreenC);
-                    } else {
-                        t.setBackground(ui.rounded(0x33E5707E, 10));
-                        t.setTextColor(ui.onSurface);
-                    }
-                } else if (dom == todayDom) {
-                    t.setBackground(ui.outlined(0x00000000, ui.primary, 10));
-                    t.setTextColor(ui.onSurface);
-                }
-            }
-            row.addView(t, new LinearLayout.LayoutParams(0, dp(34), 1f));
-            cell++;
-        }
-        addStat(c5, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
-
-        // share
-        LinearLayout share = ui.horizontal();
-        share.setGravity(Gravity.CENTER);
-        share.setBackground(ui.rounded(ui.primary, 14));
-        share.setPadding(dp(16), dp(14), dp(16), dp(14));
-        TextView st = ui.medium("Share report card", 16, ui.onPrimary);
-        share.addView(st);
-        share.setOnClickListener(v -> shareReport(goal, today, streak, stars, run, thisWeek, lastWeek, m));
-        addStat(share, lp(MATCH, WRAP, 0, 0, 0, 8), 1);
     }
 
     private void pickExamDate() {
@@ -6340,6 +6543,308 @@ final class Stats {
 }
 FLOATY_EOF
 mkdir -p 'app/src/main/java/com/floaty/timer'
+cat > 'app/src/main/java/com/floaty/timer/BarsView.java' <<'FLOATY_EOF'
+package com.floaty.timer;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.view.View;
+
+/** One bar per day, coloured red, amber or green by how much of that day's goal was done. */
+final class BarsView extends View {
+    int[] secs = new int[0];
+    int[] goals = new int[0];
+    String[] labels = new String[0];
+    int textColor = 0xFF8C93A3;
+    int textStrong = 0xFFFFFFFF;
+    int lineColor = 0x33FFFFFF;
+    private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rf = new RectF();
+
+    BarsView(Context c) {
+        super(c);
+        pt.setTextAlign(Paint.Align.CENTER);
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        int n = secs.length;
+        if (n == 0) return;
+        float w = getWidth();
+        float h = getHeight();
+        float d = getResources().getDisplayMetrics().density;
+        float labelH = 18f * d;
+        float topPad = 18f * d;
+        float base = h - labelH;
+        float usable = base - topPad;
+        int max = 1;
+        for (int i = 0; i < n; i++) {
+            max = Math.max(max, secs[i]);
+            max = Math.max(max, goals[i]);
+        }
+        float slot = w / n;
+        float bw = slot * 0.56f;
+        pt.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        // goal line
+        int g = goals[n - 1];
+        pt.setStyle(Paint.Style.STROKE);
+        pt.setStrokeWidth(1.5f * d);
+        pt.setColor(lineColor);
+        pt.setPathEffect(new DashPathEffect(new float[]{6f * d, 5f * d}, 0f));
+        float gy = base - usable * g / max;
+        c.drawLine(0f, gy, w, gy, pt);
+        pt.setPathEffect(null);
+        pt.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < n; i++) {
+            float cx = slot * i + slot / 2f;
+            float bh = Math.max(3f * d, usable * secs[i] / max);
+            if (secs[i] <= 0) bh = 3f * d;
+            pt.setColor(secs[i] <= 0 ? lineColor : Charts.status(secs[i], goals[i]));
+            rf.set(cx - bw / 2f, base - bh, cx + bw / 2f, base);
+            c.drawRoundRect(rf, 5f * d, 5f * d, pt);
+            if (secs[i] > 0) {
+                pt.setColor(textStrong);
+                pt.setTextSize(11f * d);
+                c.drawText(Stats.durShort(secs[i]), cx, base - bh - 4f * d, pt);
+            }
+            pt.setColor(textColor);
+            pt.setTextSize(11f * d);
+            if (i < labels.length && labels[i] != null) c.drawText(labels[i], cx, h - 3f * d, pt);
+        }
+    }
+}
+FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
+cat > 'app/src/main/java/com/floaty/timer/DayDialView.java' <<'FLOATY_EOF'
+package com.floaty.timer;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Typeface;
+import android.view.View;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** A 24 hour clock face with the focus, break and paused stretches of one day drawn where they happened. */
+final class DayDialView extends View {
+    List<int[]> segs = new ArrayList<int[]>();
+    int focusColor = 0xFFA9C5FF;
+    int breakColor = 0xFF3DDC97;
+    int pauseColor = 0xFF8C93A3;
+    int trackColor = 0x33FFFFFF;
+    int textColor = 0xFFFFFFFF;
+    int subColor = 0xFF8C93A3;
+    String big = "";
+    String small = "";
+    /** Seconds since midnight, or -1 for no marker. */
+    int nowSec = -1;
+    private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF rf = new RectF();
+
+    DayDialView(Context c) {
+        super(c);
+        pt.setTextAlign(Paint.Align.CENTER);
+    }
+
+    private int colorOf(int type) {
+        return type == SessionLog.FOCUS ? focusColor : type == SessionLog.BREAK ? breakColor : pauseColor;
+    }
+
+    private void drawType(Canvas c, int type) {
+        pt.setColor(colorOf(type));
+        for (int[] g : segs) {
+            if (g[2] != type) continue;
+            float a = -90f + 360f * g[0] / 86400f;
+            float sweep = Math.max(2f, 360f * (g[1] - g[0]) / 86400f);
+            c.drawArc(rf, a, sweep, false, pt);
+        }
+    }
+
+    @Override
+    protected void onDraw(Canvas c) {
+        float w = getWidth();
+        float h = getHeight();
+        float s = Math.min(w, h);
+        float sw = s * 0.11f;
+        float cx = w / 2f;
+        float cy = h / 2f;
+        rf.set(cx - s / 2f + sw, cy - s / 2f + sw, cx + s / 2f - sw, cy + s / 2f - sw);
+        pt.setStyle(Paint.Style.STROKE);
+        pt.setStrokeWidth(sw);
+        pt.setStrokeCap(Paint.Cap.BUTT);
+        pt.setColor(trackColor);
+        c.drawOval(rf, pt);
+        drawType(c, SessionLog.PAUSE);
+        drawType(c, SessionLog.BREAK);
+        drawType(c, SessionLog.FOCUS);
+        if (nowSec >= 0) {
+            float a = (float) Math.toRadians(-90f + 360f * nowSec / 86400f);
+            float r1 = s / 2f - sw * 1.6f;
+            float r2 = s / 2f - sw * 0.2f;
+            pt.setColor(textColor);
+            pt.setStrokeWidth(Math.max(2f, s * 0.012f));
+            c.drawLine(cx + (float) Math.cos(a) * r1, cy + (float) Math.sin(a) * r1,
+                    cx + (float) Math.cos(a) * r2, cy + (float) Math.sin(a) * r2, pt);
+        }
+        pt.setStyle(Paint.Style.FILL);
+        pt.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        pt.setColor(subColor);
+        pt.setTextSize(s * 0.065f);
+        float inner = s / 2f - sw * 1.9f;
+        c.drawText("12a", cx, cy - inner + s * 0.05f, pt);
+        c.drawText("12p", cx, cy + inner + s * 0.005f, pt);
+        pt.setTextAlign(Paint.Align.LEFT);
+        c.drawText("6a", cx - inner - s * 0.02f + 2 * sw * 0.0f, cy + s * 0.025f, pt);
+        pt.setTextAlign(Paint.Align.RIGHT);
+        c.drawText("6p", cx + inner + s * 0.02f, cy + s * 0.025f, pt);
+        pt.setTextAlign(Paint.Align.CENTER);
+        pt.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        pt.setColor(textColor);
+        float ts = s * 0.17f;
+        pt.setTextSize(ts);
+        float tw = pt.measureText(big);
+        float maxw = s * 0.46f;
+        if (tw > maxw) {
+            ts = ts * maxw / tw;
+            pt.setTextSize(ts);
+        }
+        c.drawText(big, cx, cy + ts * 0.15f, pt);
+        pt.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        pt.setColor(subColor);
+        pt.setTextSize(s * 0.07f);
+        c.drawText(small, cx, cy + ts * 0.15f + s * 0.11f, pt);
+    }
+}
+FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
+cat > 'app/src/main/java/com/floaty/timer/SessionLog.java' <<'FLOATY_EOF'
+package com.floaty.timer;
+
+import android.content.SharedPreferences;
+
+import java.util.ArrayList;
+import java.util.Calendar;
+import java.util.List;
+
+/** When timers ran, on this device only: focus, break and paused stretches with their start and end. */
+final class SessionLog {
+    static final String DATA = "session_log";
+    static final int FOCUS = 1;
+    static final int BREAK = 2;
+    static final int PAUSE = 3;
+    private static final int KEEP_DAYS = 45;
+    private static final int MAX_ENTRIES = 4000;
+
+    private SessionLog() {
+    }
+
+    /** Stretches as {startSec, endSec, type}, oldest first. */
+    static List<long[]> load(SharedPreferences p) {
+        List<long[]> out = new ArrayList<long[]>();
+        String raw = p.getString(DATA, "");
+        if (raw == null || raw.length() == 0) return out;
+        for (String part : raw.split(";")) {
+            String[] f = part.split(":");
+            if (f.length != 3) continue;
+            try {
+                out.add(new long[]{Long.parseLong(f[0]), Long.parseLong(f[1]), Long.parseLong(f[2])});
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** Adds a stretch. One that continues the last one of the same kind is joined to it. */
+    static void add(SharedPreferences p, int type, long startMs, long endMs) {
+        long s = startMs / 1000L;
+        long e = endMs / 1000L;
+        if (type < FOCUS || type > PAUSE || e <= s) return;
+        List<long[]> list = load(p);
+        long[] last = list.isEmpty() ? null : list.get(list.size() - 1);
+        if (last != null && last[2] == type && s - last[1] <= 2L && s >= last[0]) {
+            last[1] = Math.max(last[1], e);
+        } else {
+            list.add(new long[]{s, e, type});
+        }
+        long cutoff = System.currentTimeMillis() / 1000L - KEEP_DAYS * 86400L;
+        StringBuilder sb = new StringBuilder();
+        int from = Math.max(0, list.size() - MAX_ENTRIES);
+        for (int i = from; i < list.size(); i++) {
+            long[] x = list.get(i);
+            if (x[1] < cutoff) continue;
+            if (sb.length() > 0) sb.append(';');
+            sb.append(x[0]).append(':').append(x[1]).append(':').append(x[2]);
+        }
+        p.edit().putString(DATA, sb.toString()).apply();
+    }
+
+    /** One day of the log, cut to that day. */
+    static final class Day {
+        int focus;
+        int brk;
+        int pause;
+        int sessions;
+        int avg;
+        int longest;
+        /** {startSecOfDay, endSecOfDay, type} */
+        final List<int[]> segs = new ArrayList<int[]>();
+    }
+
+    static Day day(SharedPreferences p, int offsetDays) {
+        Calendar c = Calendar.getInstance();
+        c.add(Calendar.DAY_OF_MONTH, offsetDays);
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        long ds = c.getTimeInMillis() / 1000L;
+        c.add(Calendar.DAY_OF_MONTH, 1);
+        long de = c.getTimeInMillis() / 1000L;
+        Day d = new Day();
+        long prevEnd = -1L;
+        int group = 0;
+        boolean open = false;
+        int total = 0;
+        for (long[] x : load(p)) {
+            long s = Math.max(x[0], ds);
+            long e = Math.min(x[1], de);
+            if (e <= s) continue;
+            int len = (int) (e - s);
+            int type = (int) x[2];
+            d.segs.add(new int[]{(int) (s - ds), (int) (e - ds), type});
+            if (type == FOCUS) d.focus += len;
+            else if (type == BREAK) d.brk += len;
+            else d.pause += len;
+            if (open && s - prevEnd > 600L) {
+                total = closeGroup(d, group, total);
+                group = 0;
+                open = false;
+            }
+            open = true;
+            if (type == FOCUS) group += len;
+            prevEnd = e;
+        }
+        if (open) total = closeGroup(d, group, total);
+        d.avg = d.sessions > 0 ? total / d.sessions : 0;
+        return d;
+    }
+
+    private static int closeGroup(Day d, int focusSec, int total) {
+        if (focusSec < 60) return total;
+        d.sessions++;
+        d.longest = Math.max(d.longest, focusSec);
+        return total + focusSec;
+    }
+}
+FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/QuickStartActivity.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -6983,15 +7488,19 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 22;
+    static final int VERSION = 23;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Stats now has three tabs: Today, This week and This month. Today opens first.\n\n"
+                    + "\u2022 Today shows your sessions, average and longest, and a 24 hour dial of when you focused, took breaks and paused.\n\n"
+                    + "\u2022 This week has bars for the last 7 days, and the month calendar now shows amber days too.\n\n"
+                    + "\u2022 Green means goal met, amber half or more, red under half. The dial and sessions fill in from this update on.",
             "\u2022 Tap the preview on the Timer tab to set the time with three wheels. Save it as a preset from there.\n\n"
                     + "\u2022 Quick times (5, 15, 25, 45 min) for the Timer, and up to 3 presets of your own.\n\n"
                     + "\u2022 The stopwatch can start from a time you choose.\n\n"
@@ -7061,7 +7570,7 @@ final class WhatsNew {
             + "half of it, red below half.\n\n"
             + "\u2022 Desk mode: open it from the icon at the top or the button at the bottom of the Timer "
             + "tab. Tap the clock to pause or resume, hold it to restart, tap the empty space for buttons.\n\n"
-            + "\u2022 On the Stats tab, Share report card sends a picture of your week.";
+            + "\u2022 On the Stats tab, switch between Today, This week and This month. Share report card sends a picture of your week.";
 
     /** The news newer than version "seen", newest first. With more than one update, each gets a heading. */
     private static String newsSince(int seen) {
