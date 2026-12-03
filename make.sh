@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.23'
+        versionName '1.24'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -3190,8 +3190,11 @@ public class MainActivity extends Activity {
     private void fillStyle() {
         styleBox.removeAllViews();
 
-        // app colour
-        styleBox.addView(ui.medium("App colour", 14, ui.variant), lp(MATCH, WRAP, 0, 4, 0, 6));
+        // app section
+        styleBox.addView(ui.section("App"), lp(MATCH, WRAP, 0, 4, 0, 2));
+        styleBox.addView(ui.text("The colour of this app. Light and dark are in Settings.", 13, ui.variant),
+                lp(MATCH, WRAP, 0, 0, 0, 10));
+        styleBox.addView(ui.medium("App colour", 14, ui.variant), lp(MATCH, WRAP, 0, 0, 0, 6));
         LinearLayout appRow = ui.horizontal();
         final int curApp = Math.max(0, Math.min(Ui.APP_COLORS.length - 1, Prefs.getInt(p, Prefs.APP_COLOR)));
         for (int i = 0; i < Ui.APP_COLORS.length; i++) {
@@ -3223,7 +3226,24 @@ public class MainActivity extends Activity {
                     if (on) ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[curApp]);
                     ed.apply();
                     changed(N_STYLE);
-                }), lp(MATCH, WRAP, 0, 0, 0, 12));
+                }), lp(MATCH, WRAP, 0, 0, 0, 8));
+        TextView resetApp = ui.chip("Reset app colour", false, true);
+        resetApp.setOnClickListener(v -> {
+            p.edit().putInt(Prefs.APP_COLOR, Prefs.defaultFor(Prefs.APP_COLOR))
+                    .putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[0]).apply();
+            changed(N_STYLE);
+            Toast.makeText(this, "App colour reset to Ocean", Toast.LENGTH_SHORT).show();
+            recreate();
+        });
+        styleBox.addView(resetApp, lp(WRAP, WRAP, 0, 0, 0, 16));
+        View divider = new View(this);
+        divider.setBackgroundColor(ui.line);
+        styleBox.addView(divider, lp(MATCH, dp(1), 0, 0, 0, 16));
+
+        // bubble section
+        styleBox.addView(ui.section("Bubble"), lp(MATCH, WRAP, 0, 0, 0, 2));
+        styleBox.addView(ui.text("How the floating timer looks. The preview above changes as you do.", 13,
+                ui.variant), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         // themes
         styleBox.addView(ui.medium("Themes", 14, ui.variant), lp(MATCH, WRAP, 0, 4, 0, 6));
@@ -3306,7 +3326,26 @@ public class MainActivity extends Activity {
         if (customOpen) styleBox.addView(customPanel(colorTarget), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         styleBox.addView(slider("Size", Prefs.SIZE, 60, 240, "dp"), lp(MATCH, WRAP, 0, 0, 0, 2));
-        styleBox.addView(slider("Opacity", Prefs.OPACITY, 30, 100, "%"), lp(MATCH, WRAP, 0, 0, 0, 0));
+        styleBox.addView(slider("Opacity", Prefs.OPACITY, 30, 100, "%"), lp(MATCH, WRAP, 0, 0, 0, 12));
+        TextView resetBubble = ui.chip("Reset bubble to default", false, true);
+        resetBubble.setOnClickListener(v -> resetBubbleStyle(curApp));
+        styleBox.addView(resetBubble, lp(WRAP, WRAP, 0, 0, 0, 8));
+    }
+
+    /** Puts every bubble look setting back to its default. The bubble colour follows the app colour again. */
+    private void resetBubbleStyle(int appColorIndex) {
+        SharedPreferences.Editor ed = p.edit();
+        String[] keys = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE,
+                Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY};
+        for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
+        ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]);
+        ed.apply();
+        colorTarget = 0;
+        customOpen = false;
+        fillStyle();
+        fillTimer();
+        changed(N_STYLE);
+        Toast.makeText(this, "Bubble style reset", Toast.LENGTH_SHORT).show();
     }
 
     private View themeItem(final int idx) {
@@ -4671,7 +4710,7 @@ public class SettingsActivity extends Activity {
 
         LinearLayout c;
         // Appearance
-        box.addView(ui.section("Appearance"), ui.lp(MATCH, WRAP, 0, 12, 0, 8));
+        head(box, "Appearance", "Light or dark. The app colour is in the Style tab.", 12);
         c = card(box);
         c.addView(ui.text("Theme", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 0, 0, 8));
         c.addView(ui.segmented(new String[]{"Auto", "Light", "Dark", "AMOLED"},
@@ -4683,7 +4722,7 @@ public class SettingsActivity extends Activity {
                 13, ui.variant), ui.lp(MATCH, WRAP, 0, 6, 0, 4));
 
         // Bubble
-        box.addView(ui.section("Bubble"), ui.lp(MATCH, WRAP, 0, 16, 0, 2));
+        head(box, "Bubble", "How the floating timer behaves. Its look is in the Style tab.", 22);
         c = card(box);
         toggle(c, "Lock position", "Stops accidental dragging", Prefs.LOCK);
         toggle(c, "Snap to edge", "Sticks to the nearest side of the screen", Prefs.SNAP);
@@ -4692,20 +4731,23 @@ public class SettingsActivity extends Activity {
                 Prefs.TIMER_SECS);
 
         // Pomodoro
-        box.addView(ui.section("Pomodoro"), ui.lp(MATCH, WRAP, 0, 16, 0, 2));
+        head(box, "Pomodoro", "Focus and break rounds.", 22);
         c = card(box);
         toggle(c, "Auto-start next phase", "Off means it waits for your tap", Prefs.AUTONEXT);
         toggle(c, "\"Skip break?\" prompt", "Shown on the bubble when a break starts", Prefs.SKIPPROMPT);
         toggle(c, "Cycle counter", "Shows the cycle number on the bubble", Prefs.CYCLES);
+        toggle(c, "Limit Pomodoro breaks",
+                "Short breaks up to a fifth of focus time, long breaks up to two thirds of it (max 30 min).",
+                Prefs.LIMIT_BREAKS);
 
         // Alerts
-        box.addView(ui.section("Alerts"), ui.lp(MATCH, WRAP, 0, 16, 0, 2));
+        head(box, "Alerts", "What happens when a timer ends.", 22);
         c = card(box);
         toggle(c, "Sound", "A short chime. Quiet on silent mode and Do Not Disturb", Prefs.SOUND);
         toggle(c, "Vibration", null, Prefs.VIBRATE);
 
         // Desk mode
-        box.addView(ui.section("Desk mode"), ui.lp(MATCH, WRAP, 0, 16, 0, 2));
+        head(box, "Desk mode", "The full screen clock for your table.", 22);
         c = card(box);
         c.addView(ui.text("Brightness", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 6, 0, 8));
         c.addView(ui.segmented(new String[]{"Very dim", "Dim", "Normal"}, Prefs.getInt(p, Prefs.DESK_BRIGHT),
@@ -4716,7 +4758,7 @@ public class SettingsActivity extends Activity {
                 "Shifts it a little every minute to protect AMOLED phones from burn-in.", Prefs.DESK_MOVE);
 
         // Advanced
-        box.addView(ui.section("Advanced"), ui.lp(MATCH, WRAP, 0, 16, 0, 2));
+        head(box, "Auto-pause", "The timer pauses by itself in these cases. Not during Pomodoro breaks.", 22);
         c = card(box);
         toggle(c, "Pause when screen turns off",
                 "Stays paused until you tap the bubble. Not used by Clock.", Prefs.SCREEN_PAUSE);
@@ -4735,12 +4777,8 @@ public class SettingsActivity extends Activity {
                     }
                 }), ui.lp(MATCH, ui.dp(40), 0, 0, 0, 6));
 
-        toggle(c, "Limit Pomodoro breaks",
-                "Short breaks up to a fifth of focus time, long breaks up to two thirds of it (max 30 min).",
-                Prefs.LIMIT_BREAKS);
-
         // Help
-        box.addView(ui.section("Help"), ui.lp(MATCH, WRAP, 0, 16, 0, 2));
+        head(box, "Help", "Guides, updates and feedback.", 22);
         c = card(box);
         c.addView(linkRow(R.drawable.ic_help, "Quick guide", "Replay the step-by-step tutorial",
                 v -> startActivity(new Intent(this, GuideActivity.class))));
@@ -4759,7 +4797,7 @@ public class SettingsActivity extends Activity {
                 v -> openLink(FEEDBACK_URL)));
 
         // Privacy
-        box.addView(ui.section("Privacy"), ui.lp(MATCH, WRAP, 0, 16, 0, 8));
+        head(box, "Privacy", null, 22);
         LinearLayout card = ui.horizontal();
         card.setGravity(Gravity.TOP);
         card.setBackground(ui.rounded(ui.greenC, 20));
@@ -4774,7 +4812,7 @@ public class SettingsActivity extends Activity {
         box.addView(card, ui.lp(MATCH, WRAP, 0, 0, 0, 0));
 
         // About
-        box.addView(ui.section("About"), ui.lp(MATCH, WRAP, 0, 20, 0, 6));
+        head(box, "About", null, 22);
         box.addView(ui.text("Watchu " + versionText(), 16, ui.onSurface));
         box.addView(ui.text("Free for life. No ads. No premium.", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
         LinearLayout lk = card(box);
@@ -4837,6 +4875,12 @@ public class SettingsActivity extends Activity {
         } catch (Exception e) {
             return "";
         }
+    }
+
+    /** A section title with an optional one line description under it. */
+    private void head(LinearLayout box, String title, String sub, int topDp) {
+        box.addView(ui.section(title), ui.lp(MATCH, WRAP, 0, topDp, 0, sub == null ? 8 : 2));
+        if (sub != null) box.addView(ui.text(sub, 13, ui.variant), ui.lp(MATCH, WRAP, 0, 0, 0, 8));
     }
 
     private LinearLayout card(LinearLayout box) {
@@ -7488,15 +7532,18 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 23;
+    static final int VERSION = 24;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Style is now in two parts: App (colour) and Bubble (look). The preview stays on top and changes as you do.\n\n"
+                    + "\u2022 New Reset buttons: Reset app colour, and Reset bubble to default. They apply at once.\n\n"
+                    + "\u2022 Settings has clearer sections, each with a short description. Pomodoro break limit moved to Pomodoro, and Advanced is now Auto-pause.",
             "\u2022 Stats now has three tabs: Today, This week and This month. Today opens first.\n\n"
                     + "\u2022 Today shows your sessions, average and longest, and a 24 hour dial of when you focused, took breaks and paused.\n\n"
                     + "\u2022 This week has bars for the last 7 days, and the month calendar now shows amber days too.\n\n"
@@ -7570,6 +7617,7 @@ final class WhatsNew {
             + "half of it, red below half.\n\n"
             + "\u2022 Desk mode: open it from the icon at the top or the button at the bottom of the Timer "
             + "tab. Tap the clock to pause or resume, hold it to restart, tap the empty space for buttons.\n\n"
+            + "\u2022 Style has Reset buttons for the app colour and the bubble look.\n\n"
             + "\u2022 On the Stats tab, switch between Today, This week and This month. Share report card sends a picture of your week.";
 
     /** The news newer than version "seen", newest first. With more than one update, each gets a heading. */
