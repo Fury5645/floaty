@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.20'
+        versionName '1.22'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -962,7 +962,10 @@ public class FloatingService extends Service {
     private long lastMotionAt;
     private long motionWinStart;
     private int motionHits;
-    private float lastAx, lastAy, lastAz;
+    private float gx, gy, gz;
+    private long lastJerkAt;
+    private long motionPausedAt;
+    private double motionThreshold = 1.5;
     private boolean haveAcc;
     private boolean sensing;
     private SensorManager sensorManager;
@@ -973,7 +976,7 @@ public class FloatingService extends Service {
             String a = intent.getAction();
             if (Intent.ACTION_SCREEN_OFF.equals(a)) {
                 if (Prefs.getInt(prefs, Prefs.SCREEN_PAUSE) == 1 && timerRunning
-                        && mode != Prefs.MODE_CLOCK && !alarming) {
+                        && mode != Prefs.MODE_CLOCK && !alarming && !inBreak()) {
                     pauseInternal();
                     screenPaused = true;
                     update();
@@ -989,12 +992,19 @@ public class FloatingService extends Service {
             float x = e.values[0];
             float y = e.values[1];
             float z = e.values[2];
-            // Change between samples, so it works the same in any orientation.
-            float dx = x - lastAx, dy = y - lastAy, dz = z - lastAz;
+            // Remove gravity with a slow filter, so only real movement is left, in any orientation.
+            if (!haveAcc) {
+                gx = x; gy = y; gz = z;
+            }
+            gx = 0.9f * gx + 0.1f * x;
+            gy = 0.9f * gy + 0.1f * y;
+            gz = 0.9f * gz + 0.1f * z;
+            float dx = x - gx, dy = y - gy, dz = z - gz;
             boolean had = haveAcc;
-            lastAx = x; lastAy = y; lastAz = z; haveAcc = true;
+            haveAcc = true;
             double jerk = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            if (had && jerk > 2.2) {
+            if (had && jerk > motionThreshold) {
+                lastJerkAt = SystemClock.elapsedRealtime();
                 long t = SystemClock.elapsedRealtime();
                 if (t - motionWinStart > 1500L) {
                     motionWinStart = t;
@@ -1581,7 +1591,7 @@ public class FloatingService extends Service {
         statSync();
         screenPaused = false;
         motionPaused = false;
-        accumulatedMs = 0L;
+        accumulatedMs = mode == Prefs.MODE_STOPWATCH ? Prefs.getInt(prefs, Prefs.SW_START) * 1000L : 0L;
         timerRunning = false;
         alarming = false;
         phase = PHASE_WORK;
@@ -1616,11 +1626,13 @@ public class FloatingService extends Service {
     }
 
     private void syncMotion() {
+        refreshMotionThreshold();
         boolean want = Prefs.getInt(prefs, Prefs.MOTION_PAUSE) == 1;
         if (want && !sensing && sensorManager != null) {
             Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             if (acc != null) {
                 haveAcc = false;
+                refreshMotionThreshold();
                 sensing = sensorManager.registerListener(motionListener, acc, SensorManager.SENSOR_DELAY_UI);
             }
         } else if (!want && sensing) {
@@ -1639,19 +1651,38 @@ public class FloatingService extends Service {
         sensing = false;
     }
 
-    /** Pauses on big movement and stays paused until you tap to continue. */
+    /** Breaks are for moving about, so the screen and motion pauses leave them alone. */
+    private boolean inBreak() {
+        return mode == Prefs.MODE_POMODORO && phase != PHASE_WORK;
+    }
+
+    private void refreshMotionThreshold() {
+        int lvl = Prefs.getInt(prefs, Prefs.MOTION_SENS);
+        motionThreshold = lvl == 0 ? 3.0 : (lvl == 2 ? 0.9 : 1.5);
+    }
+
+    /**
+     * Pauses on movement of about three feet or more. If the movement stops within 5 seconds the timer
+     * continues by itself; after that it stays paused until you tap.
+     */
     private void checkMotion() {
-        if (!sensing || mode == Prefs.MODE_CLOCK || alarming) return;
+        if (!sensing || mode == Prefs.MODE_CLOCK || alarming || inBreak()) return;
         long now = SystemClock.elapsedRealtime();
         if (timerRunning && now - lastMotionAt < 600L) {
             pauseInternal();
             motionPaused = true;
+            motionPausedAt = now;
             update();
             try {
-                android.widget.Toast.makeText(this, "Motion detected. Timer paused. Tap to continue.",
+                android.widget.Toast.makeText(this, "Motion detected. Timer paused.",
                         android.widget.Toast.LENGTH_SHORT).show();
             } catch (Exception ignored) {
             }
+            return;
+        }
+        if (motionPaused && !timerRunning && now - motionPausedAt <= 5000L && now - lastJerkAt > 800L
+                && now - motionPausedAt > 800L) {
+            toggleRun();
         }
     }
 
@@ -1893,6 +1924,9 @@ public class FloatingService extends Service {
 
         if (timerRunning && !alarming && warnRem > 0L && warnRem <= 15000L) {
             ringOverride = ((now / 500L) % 2L == 0L) ? WARN_YELLOW : WARN_RED;
+        }
+        if (motionPaused && !timerRunning && !alarming && now - motionPausedAt <= 5000L) {
+            ringOverride = ((now / 400L) % 2L == 0L) ? WARN_YELLOW : WARN_RED;
         }
         boolean flash = alarming && ((now / 500L) % 2L == 0L);
         if (mode == Prefs.MODE_POMODORO && now < resetArmUntil) lbl = "HOLD AGAIN: RESET ALL";
@@ -2601,6 +2635,13 @@ public class MainActivity extends Activity {
         card.addView(bv, blp);
         if (timerTab) {
             previewT = bv;
+            if (Prefs.getInt(p, Prefs.MODE) != Prefs.MODE_CLOCK) {
+                TextView hint = ui.text("Tap to set time", 12, ui.variant);
+                FrameLayout.LayoutParams hl = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.END);
+                hl.setMargins(0, dp(12), dp(18), 0);
+                card.addView(hint, hl);
+                card.setOnClickListener(v -> askTime());
+            }
         } else {
             previewS = bv;
         }
@@ -2649,10 +2690,26 @@ public class MainActivity extends Activity {
         if (resumeHolder == null) resumeHolder = ui.vertical();
         timerBox.addView(resumeHolder, lp(MATCH, WRAP, 0, 0, 0, 0));
         updateResume();
-        timerBox.addView(makePreviewCard(true), lp(MATCH, WRAP, 0, 0, 0, 14));
+        timerBox.addView(makePreviewCard(true), lp(MATCH, WRAP, 0, 0, 0, 10));
+        int mode = Prefs.getInt(p, Prefs.MODE);
+        if (mode == Prefs.MODE_COUNTDOWN) {
+            LinearLayout quick = ui.horizontal();
+            int[] mins = {5, 15, 25, 45};
+            for (final int m : mins) {
+                boolean sel = Prefs.getInt(p, Prefs.CD_MIN) == m && Prefs.getInt(p, Prefs.CD_SEC) == 0;
+                TextView c = ui.chip(m + "m", sel, false);
+                c.setOnClickListener(v -> {
+                    p.edit().putInt(Prefs.CD_MIN, m).putInt(Prefs.CD_SEC, 0).apply();
+                    fillTimer();
+                    changed(N_CONFIG);
+                });
+                quick.addView(c, lp(0, dp(36), 0, 0, 8, 0));
+                ((LinearLayout.LayoutParams) c.getLayoutParams()).weight = 1f;
+            }
+            timerBox.addView(quick, lp(MATCH, WRAP, 0, 0, 0, 12));
+        }
         buildPresets(timerBox);
 
-        int mode = Prefs.getInt(p, Prefs.MODE);
         LinearLayout seg = ui.segmented(new String[]{"Timer", "Stopwatch", "Pomodoro", "Clock"}, mode,
                 v -> {
                     p.edit().putInt(Prefs.MODE, v).apply();
@@ -2834,6 +2891,93 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Cancel", null).show();
     }
 
+    /** Three wheels for hours, minutes and seconds. What they set depends on the mode. */
+    private void askTime() {
+        final int mode = Prefs.getInt(p, Prefs.MODE);
+        if (mode == Prefs.MODE_CLOCK) return;
+        int h;
+        int m;
+        int s;
+        int hMax;
+        String title;
+        final boolean showSec = mode != Prefs.MODE_POMODORO;
+        if (mode == Prefs.MODE_COUNTDOWN) {
+            int mins = Prefs.getInt(p, Prefs.CD_MIN);
+            h = mins / 60;
+            m = mins % 60;
+            s = Prefs.getInt(p, Prefs.CD_SEC);
+            hMax = 16;
+            title = "Set time";
+        } else if (mode == Prefs.MODE_POMODORO) {
+            int mins = Prefs.getInt(p, Prefs.POMO_WORK);
+            h = mins / 60;
+            m = mins % 60;
+            s = 0;
+            hMax = 3;
+            title = "Focus time";
+        } else {
+            int secs = Prefs.getInt(p, Prefs.SW_START);
+            h = secs / 3600;
+            m = (secs / 60) % 60;
+            s = secs % 60;
+            hMax = 23;
+            title = "Start the stopwatch from";
+        }
+        final android.widget.NumberPicker ph = picker(0, hMax, Math.min(h, hMax));
+        final android.widget.NumberPicker pm = picker(0, 59, m);
+        final android.widget.NumberPicker psec = picker(0, 59, s);
+        LinearLayout wheels = ui.horizontal();
+        wheels.setGravity(Gravity.CENTER);
+        wheels.setPadding(dp(8), dp(8), dp(8), 0);
+        wheels.addView(wheelColumn(ph, "hours"), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        wheels.addView(wheelColumn(pm, "minutes"), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        if (showSec) wheels.addView(wheelColumn(psec, "seconds"), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        final Runnable apply = () -> {
+            int hv = ph.getValue();
+            int mv = pm.getValue();
+            int sv = showSec ? psec.getValue() : 0;
+            if (mode == Prefs.MODE_COUNTDOWN) {
+                int mins = hv * 60 + mv;
+                if (mins == 0 && sv == 0) sv = 1;
+                if (mins > 999) mins = 999;
+                p.edit().putInt(Prefs.CD_MIN, mins).putInt(Prefs.CD_SEC, sv).apply();
+            } else if (mode == Prefs.MODE_POMODORO) {
+                int mins = Math.max(1, Math.min(180, hv * 60 + mv));
+                p.edit().putInt(Prefs.POMO_WORK, mins).apply();
+                afterPomo(Prefs.POMO_WORK);
+            } else {
+                p.edit().putInt(Prefs.SW_START, hv * 3600 + mv * 60 + sv).apply();
+            }
+            fillTimer();
+            changed(N_CONFIG);
+        };
+        dialog().setTitle(title).setView(wheels)
+                .setPositiveButton("Set time", (d, w) -> apply.run())
+                .setNeutralButton("Save as preset", (d, w) -> {
+                    apply.run();
+                    askName("Save current setup", "My preset", name -> saveCurrent(name));
+                })
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private android.widget.NumberPicker picker(int min, int max, int value) {
+        android.widget.NumberPicker np = new android.widget.NumberPicker(this);
+        np.setMinValue(min);
+        np.setMaxValue(max);
+        np.setValue(Math.max(min, Math.min(max, value)));
+        np.setWrapSelectorWheel(true);
+        np.setFormatter(v -> v < 10 ? "0" + v : String.valueOf(v));
+        return np;
+    }
+
+    private LinearLayout wheelColumn(android.widget.NumberPicker np, String label) {
+        LinearLayout col = ui.vertical();
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.addView(np, new LinearLayout.LayoutParams(WRAP, WRAP));
+        col.addView(ui.text(label, 12, ui.variant), lp(WRAP, WRAP, 0, 2, 0, 0));
+        return col;
+    }
+
     private void bump(String key, int delta, int min, int max, TextView value, String unit, int notify) {
         max = liveMax(key, max);
         int v = Prefs.getInt(p, key) + delta;
@@ -2861,14 +3005,10 @@ public class MainActivity extends Activity {
         row.addView(plus, lp(WRAP, WRAP, 0, 0, 8, 0));
 
         List<String> hidden = Presets.hidden(p);
-        for (final Presets.Preset x : Presets.builtIns()) {
-            if (hidden.contains(x.name)) continue;
+        for (final Presets.Preset x : QuickStartActivity.visiblePresets(p)) {
             row.addView(presetChip(x), lp(WRAP, WRAP, 0, 0, 8, 0));
         }
-        for (final Presets.Preset x : Presets.saved(p)) {
-            row.addView(presetChip(x), lp(WRAP, WRAP, 0, 0, 8, 0));
-        }
-        if (editPresets && !hidden.isEmpty()) {
+        if (editPresets && !hidden.isEmpty() && Presets.saved(p).isEmpty()) {
             TextView restore = ui.chip("Restore hidden", false, true);
             restore.setOnClickListener(v -> {
                 Presets.writeHidden(p, new java.util.ArrayList<String>());
@@ -2883,6 +3023,8 @@ public class MainActivity extends Activity {
         });
         row.addView(more, lp(WRAP, WRAP, 0, 0, 0, 0));
         box.addView(hs, lp(MATCH, WRAP, 0, 0, 0, 6));
+        box.addView(ui.text("Keep up to 3 of your own. They also appear on the widget and the app icon menu.",
+                12, ui.variant), lp(MATCH, WRAP, 0, 0, 0, 6));
         if (editPresets) {
             box.addView(ui.text("Tap a preset to rename, delete or hide it.", 12, ui.variant),
                     lp(MATCH, WRAP, 0, 0, 0, 4));
@@ -2943,8 +3085,8 @@ public class MainActivity extends Activity {
         for (int i = list.size() - 1; i >= 0; i--) {
             if (list.get(i).name.equals(name)) list.remove(i);
         }
-        if (list.size() >= 12) {
-            Toast.makeText(this, "You can keep up to 12 saved presets. Delete one first.",
+        if (list.size() >= 3) {
+            Toast.makeText(this, "You can keep up to 3 presets. Delete one first.",
                     Toast.LENGTH_LONG).show();
             return;
         }
@@ -2994,6 +3136,41 @@ public class MainActivity extends Activity {
 
     private void fillStyle() {
         styleBox.removeAllViews();
+
+        // app colour
+        styleBox.addView(ui.medium("App colour", 14, ui.variant), lp(MATCH, WRAP, 0, 4, 0, 6));
+        LinearLayout appRow = ui.horizontal();
+        final int curApp = Math.max(0, Math.min(Ui.APP_COLORS.length - 1, Prefs.getInt(p, Prefs.APP_COLOR)));
+        for (int i = 0; i < Ui.APP_COLORS.length; i++) {
+            final int idx = i;
+            LinearLayout cell = ui.vertical();
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            View dot = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(Ui.APP_COLORS[i]);
+            g.setStroke(dp(idx == curApp ? 3 : 1), idx == curApp ? ui.onSurface : ui.outline);
+            dot.setBackground(g);
+            cell.addView(dot, new LinearLayout.LayoutParams(dp(34), dp(34)));
+            cell.addView(ui.text(Ui.APP_COLOR_NAMES[i], 11, idx == curApp ? ui.onSurface : ui.variant),
+                    lp(WRAP, WRAP, 0, 4, 0, 0));
+            cell.setOnClickListener(v -> {
+                SharedPreferences.Editor ed = p.edit().putInt(Prefs.APP_COLOR, idx);
+                if (Prefs.getInt(p, Prefs.BUBBLE_MATCH) == 1) ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[idx]);
+                ed.apply();
+                changed(N_STYLE);
+                recreate();
+            });
+            appRow.addView(cell, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        }
+        styleBox.addView(appRow, lp(MATCH, WRAP, 0, 0, 0, 6));
+        styleBox.addView(ui.switchRow("Match bubble colour", "The ring and accent of the floating bubble follow the app colour.",
+                Prefs.getInt(p, Prefs.BUBBLE_MATCH) == 1, (b, on) -> {
+                    SharedPreferences.Editor ed = p.edit().putInt(Prefs.BUBBLE_MATCH, on ? 1 : 0);
+                    if (on) ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[curApp]);
+                    ed.apply();
+                    changed(N_STYLE);
+                }), lp(MATCH, WRAP, 0, 0, 0, 12));
 
         // themes
         styleBox.addView(ui.medium("Themes", 14, ui.variant), lp(MATCH, WRAP, 0, 4, 0, 6));
@@ -3215,7 +3392,9 @@ public class MainActivity extends Activity {
                     Toast.LENGTH_LONG).show();
             return false;
         }
-        p.edit().putInt(COLOR_KEYS[target], color).apply();
+        SharedPreferences.Editor ed = p.edit().putInt(COLOR_KEYS[target], color);
+        if (COLOR_KEYS[target].equals(Prefs.ACCENT)) ed.putInt(Prefs.BUBBLE_MATCH, 0);
+        ed.apply();
         changed(N_STYLE);
         return true;
     }
@@ -3947,6 +4126,12 @@ final class Prefs {
     static final String BG = "bg";
     static final String FG = "fg";
     static final String ACCENT = "accent";
+    /** App colour theme: 0 Ocean, 1 Forest, 2 Sunset, 3 Lavender, 4 Rose, 5 Monochrome. */
+    static final String APP_COLOR = "app_color";
+    /** 1: picking an app colour also sets the bubble colour. */
+    static final String BUBBLE_MATCH = "bubble_match";
+    /** Seconds the stopwatch starts from. */
+    static final String SW_START = "sw_start";
     static final String SOUND = "sound";
     static final String VIBRATE = "vibrate";
     static final String LOUD = "loud_alarm";
@@ -3966,6 +4151,8 @@ final class Prefs {
     static final String TIMER_SECS = "timer_secs";
     static final String SCREEN_PAUSE = "screen_pause";
     static final String MOTION_PAUSE = "motion_pause";
+    /** 0 low, 1 medium (about three feet), 2 high. */
+    static final String MOTION_SENS = "motion_sens";
 
     /** Saved presets, one per line: name|mode|cdMin|cdSec|work|short|long|rounds */
     static final String PRESETS = "presets_saved";
@@ -4069,6 +4256,8 @@ final class Prefs {
             case TIMER_SECS: return 1;
             case SCREEN_PAUSE: return 0;
             case MOTION_PAUSE: return 0;
+            case MOTION_SENS: return 1;
+            case BUBBLE_MATCH: return 1;
             default: return 0;
         }
     }
@@ -4329,8 +4518,19 @@ public class SettingsActivity extends Activity {
         toggle(c, "Pause when screen turns off",
                 "Stays paused until you tap the bubble. Not used by Clock.", Prefs.SCREEN_PAUSE);
         toggle(c, "Pause when phone moves",
-                "Pauses on big movement, not small nudges. Stays paused until you tap the bubble.",
+                "Pauses when the phone is moved about three feet. If it stops within 5 seconds the timer "
+                        + "continues; otherwise it stays paused until you tap the bubble.",
                 Prefs.MOTION_PAUSE);
+        c.addView(ui.text("Motion sensitivity", 15, ui.onSurface), ui.lp(MATCH, WRAP, 0, 4, 0, 8));
+        c.addView(ui.segmented(new String[]{"Low", "Medium", "High"}, Prefs.getInt(p, Prefs.MOTION_SENS),
+                v -> {
+                    p.edit().putInt(Prefs.MOTION_SENS, v).apply();
+                    if (FloatingService.active) {
+                        Intent i = new Intent(SettingsActivity.this, FloatingService.class);
+                        i.setAction(FloatingService.ACTION_REFRESH);
+                        startService(i);
+                    }
+                }), ui.lp(MATCH, ui.dp(40), 0, 0, 0, 6));
 
         toggle(c, "Limit Pomodoro breaks",
                 "Short breaks up to a fifth of focus time, long breaks up to two thirds of it (max 30 min).",
@@ -4529,6 +4729,16 @@ final class Ui {
     final int line;
     final int greenC;
     final int onGreenC;
+    static final String[] APP_COLOR_NAMES = {"Ocean", "Forest", "Sunset", "Lavender", "Rose", "Mono"};
+    static final int[] APP_COLORS = {0xFFA9C7FF, 0xFF8FD6A8, 0xFFFFB27A, 0xFFC9B2FF, 0xFFFFA9C0, 0xFFD9DCE3};
+
+    static int mix(int a, int b, float t) {
+        int r = Math.round(((a >> 16) & 255) * (1f - t) + ((b >> 16) & 255) * t);
+        int g = Math.round(((a >> 8) & 255) * (1f - t) + ((b >> 8) & 255) * t);
+        int bl = Math.round((a & 255) * (1f - t) + (b & 255) * t);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
 
     /** Turns the saved choice (which may be Auto) into Light, Dark or AMOLED. */
@@ -4543,6 +4753,8 @@ final class Ui {
         ctx = c;
         density = c.getResources().getDisplayMetrics().density;
         themeId = resolveTheme(c, p);
+        int ci = Math.max(0, Math.min(APP_COLORS.length - 1, Prefs.getInt(p, Prefs.APP_COLOR)));
+        int acc = APP_COLORS[ci];
         dark = themeId != Prefs.THEME_LIGHT;
         if (themeId == Prefs.THEME_LIGHT) {
             surface = 0xFFF8F9FF;
@@ -4551,10 +4763,10 @@ final class Ui {
             onSurface = 0xFF191C20;
             variant = 0xFF43474E;
             outline = 0xFF73777F;
-            primary = 0xFF415F91;
+            primary = ci == 0 ? 0xFF415F91 : mix(acc, 0xFF000000, 0.5f);
             onPrimary = 0xFFFFFFFF;
-            secC = 0xFFD6E3FF;
-            onSecC = 0xFF001B3E;
+            secC = ci == 0 ? 0xFFD6E3FF : mix(acc, 0xFFFFFFFF, 0.55f);
+            onSecC = ci == 0 ? 0xFF001B3E : mix(acc, 0xFF000000, 0.75f);
             line = 0xFFD2D5DC;
             greenC = 0xFFC3F0D6;
             onGreenC = 0xFF00391F;
@@ -4566,10 +4778,10 @@ final class Ui {
             onSurface = 0xFFE6E9F0;
             variant = 0xFF8C93A3;
             outline = 0xFF8C93A3;
-            primary = 0xFFA9C7FF;
-            onPrimary = 0xFF08305F;
-            secC = 0xFF3F4759;
-            onSecC = 0xFFDBE2F9;
+            primary = acc;
+            onPrimary = ci == 0 ? 0xFF08305F : mix(acc, 0xFF000000, 0.78f);
+            secC = ci == 0 ? 0xFF3F4759 : mix(black ? 0xFF0D0E11 : 0xFF171C25, acc, 0.30f);
+            onSecC = ci == 0 ? 0xFFDBE2F9 : mix(acc, 0xFFFFFFFF, 0.45f);
             line = black ? 0xFF22252A : 0xFF232A35;
             greenC = 0xFF0F3D27;
             onGreenC = 0xFFA0F4C0;
@@ -6147,11 +6359,16 @@ public class QuickStartActivity extends Activity {
 
     static List<Presets.Preset> visiblePresets(SharedPreferences p) {
         List<Presets.Preset> out = new ArrayList<Presets.Preset>();
+        List<Presets.Preset> mine = Presets.saved(p);
+        if (!mine.isEmpty()) {
+            out.addAll(mine);
+            return out;
+        }
+        // Until you save one of your own, a few starters are shown.
         List<String> hidden = Presets.hidden(p);
         for (Presets.Preset x : Presets.builtIns()) {
-            if (!hidden.contains(x.name)) out.add(x);
+            if (!hidden.contains(x.name) && out.size() < 3) out.add(x);
         }
-        out.addAll(Presets.saved(p));
         return out;
     }
 
@@ -6766,15 +6983,23 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 20;
+    static final int VERSION = 22;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Tap the preview on the Timer tab to set the time with three wheels. Save it as a preset from there.\n\n"
+                    + "\u2022 Quick times (5, 15, 25, 45 min) for the Timer, and up to 3 presets of your own.\n\n"
+                    + "\u2022 The stopwatch can start from a time you choose.\n\n"
+                    + "\u2022 New app colours in Style: Ocean, Forest, Sunset, Lavender, Rose and Mono. The bubble can match or keep its own colour.\n\n"
+                    + "\u2022 Screen-off and motion pauses no longer happen during Pomodoro breaks.",
+            "\u2022 Motion pause now reacts to about three feet of movement. If you stop moving within 5 seconds "
+                    + "the timer continues by itself; after that it stays paused until you tap.\n\n"
+                    + "\u2022 New Motion sensitivity setting: Low, Medium or High.",
             "\u2022 Last 15 seconds: the timer flashes yellow and red before a focus, break or countdown ends.\n\n"
                     + "\u2022 Settings: Share app file (APK) sends the installed app straight to a friend.",
             "\u2022 Fixed: the timer bubble no longer disappears after rotating the screen.\n\n"
@@ -6814,9 +7039,12 @@ final class WhatsNew {
                     + "\u2022 A shorter tutorial, and a More tips page in Settings."};
 
     private static final String TIPS = ""
+            + "\u2022 Tap the preview on the Timer tab to set the time with wheels. Presets: keep up to 3 of your own.\n\n"
             + "\u2022 The bubble flashes yellow and red in the last 15 seconds of a countdown. Breaks are green.\n\n"
             + "\u2022 Settings > Share app file (APK) sends the app to a friend without internet.\n\n"
             + "\u2022 If a timer was stopped, the Timer tab shows Resume for a few hours.\n\n"
+            + "\u2022 Motion pause: if you stop moving within 5 seconds the timer continues; otherwise tap to continue. "
+            + "Change the strength in Settings > Motion sensitivity.\n\n"
             + "\u2022 A paused timer shows PAUSED, MOTION or SCREEN OFF. Tap the bubble to continue.\n\n"
             + "\u2022 Pomodoro breaks are capped (a fifth of focus for short ones). For longer rests use "
             + "Timer, or turn the limit off in Settings.\n\n"
