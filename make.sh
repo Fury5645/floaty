@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.24'
+        versionName '1.26'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -282,7 +282,8 @@ class BubbleView extends View {
 
     /** Slow soft glow, about 4 seconds a cycle. Static when Android animations are off. */
     private float breatheNow() {
-        if (reduced) return 1f;
+        // Static on purpose: a paused bubble no longer pulses.
+        if (true) return 1f;
         float ph = (SystemClock.uptimeMillis() % 4000L) / 4000f;
         return 0.62f + 0.38f * (0.5f + 0.5f * (float) Math.sin(ph * 2.0 * Math.PI - 1.5708f));
     }
@@ -1048,6 +1049,33 @@ public class FloatingService extends Service {
         }
     };
 
+    private boolean dimmed = false;
+    /** True once this timer has been started since the last reset. */
+    private boolean everRan = false;
+    private long pausedSinceDim = 0L;
+
+    /** After 2 seconds of a pause you chose, the bubble fades to a dim 35 percent. Tapping restores it. */
+    private void pauseDim() {
+        if (timerRunning) everRan = true;
+        // everRan is false until the timer has been started, so an idle timer does not dim.
+        boolean userPaused = bubble != null && bubble.paused && everRan && mode != Prefs.MODE_CLOCK
+                && !timerRunning && !alarming && !motionPaused && !screenPaused;
+        if (!userPaused) {
+            pausedSinceDim = 0L;
+            if (dimmed) {
+                dimmed = false;
+                if (bubble != null) bubble.animate().alpha(1f).setDuration(250L).start();
+            }
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (pausedSinceDim == 0L) pausedSinceDim = now;
+        if (!dimmed && now - pausedSinceDim >= 2000L) {
+            dimmed = true;
+            bubble.animate().alpha(0.35f).setDuration(250L).start();
+        }
+    }
+
     private long lastStatE = 0L;
     private long statAcc = 0L;
 
@@ -1136,6 +1164,7 @@ public class FloatingService extends Service {
         @Override
         public void run() {
             update();
+            pauseDim();
             statSync();
             saveSnapshotSoon();
             refreshNotification();
@@ -1465,6 +1494,8 @@ public class FloatingService extends Service {
         if (bubble == null) return;
         bubble.animate().cancel();
         bubble.setAlpha(1f);
+        dimmed = false;
+        pausedSinceDim = 0L;
         handler.removeCallbacks(fadeRun);
         if (Prefs.getInt(prefs, Prefs.FADE) == 1) handler.postDelayed(fadeRun, 5000L);
     }
@@ -1640,6 +1671,7 @@ public class FloatingService extends Service {
     /** Back to the start, paused. */
     private void resetState() {
         statSync();
+        everRan = false;
         logActive = false;
         pausedSince = 0L;
         screenPaused = false;
@@ -1673,6 +1705,7 @@ public class FloatingService extends Service {
 
     private void resumeInternal() {
         statSync();
+        everRan = true;
         baseElapsed = SystemClock.elapsedRealtime();
         timerRunning = true;
         update();
@@ -4704,7 +4737,7 @@ public class SettingsActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         LinearLayout box = ui.vertical();
-        box.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(24));
+        box.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(48));
         sv.addView(box, new FrameLayout.LayoutParams(MATCH, WRAP));
         column.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
@@ -4780,19 +4813,19 @@ public class SettingsActivity extends Activity {
         // Help
         head(box, "Help", "Guides, updates and feedback.", 22);
         c = card(box);
-        c.addView(linkRow(R.drawable.ic_help, "Quick guide", "Replay the step-by-step tutorial",
+        addRow(c, linkRow(R.drawable.ic_help, "Quick guide", "Replay the step-by-step tutorial",
                 v -> startActivity(new Intent(this, GuideActivity.class))));
-        c.addView(linkRow(R.drawable.ic_help, "More tips", "Handy things the tutorial skips",
+        addRow(c, linkRow(R.drawable.ic_help, "More tips", "Handy things the tutorial skips",
                 v -> WhatsNew.showTips(this, ui.dark)));
-        c.addView(linkRow(R.drawable.ic_plus, "Add to quick settings",
+        addRow(c, linkRow(R.drawable.ic_plus, "Add to quick settings",
                 "Start and pause from the panel you pull down. Tap to add the Watchu tile.",
                 v -> addTile()));
-        c.addView(linkRow(R.drawable.ic_check, "What's new", "See what changed in this version",
+        addRow(c, linkRow(R.drawable.ic_check, "What's new", "See what changed in this version",
                 v -> WhatsNew.showNews(this, ui.dark)));
-        c.addView(linkRow(R.drawable.ic_download, "Check for updates",
+        addRow(c, linkRow(R.drawable.ic_download, "Check for updates",
                 "Downloads the newest version. Install it over this one. You have version " + versionText() + ".",
                 v -> openLink(UPDATE_URL)));
-        c.addView(linkRow(R.drawable.ic_mail, "Send feedback",
+        addRow(c, linkRow(R.drawable.ic_mail, "Send feedback",
                 "Opens Telegram (WATCHU HQ). Nothing is sent automatically.",
                 v -> openLink(FEEDBACK_URL)));
 
@@ -4811,14 +4844,12 @@ public class SettingsActivity extends Activity {
         card.addView(txt, new LinearLayout.LayoutParams(0, WRAP, 1f));
         box.addView(card, ui.lp(MATCH, WRAP, 0, 0, 0, 0));
 
-        // About
-        head(box, "About", null, 22);
-        box.addView(ui.text("Watchu " + versionText(), 16, ui.onSurface));
-        box.addView(ui.text("Free for life. No ads. No premium.", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
-        LinearLayout lk = card(box);
-        lk.addView(linkRow(R.drawable.ic_download, "Download link", "Opens the Watchu download page",
+        // Share
+        head(box, "Share Watchu", "Send the app to a friend.", 22);
+        c = card(box);
+        addRow(c, linkRow(R.drawable.ic_download, "Download link", "Opens the Watchu download page",
                 v -> openLink("https://github.com/Fury5645/floaty/releases/latest")));
-        lk.addView(linkRow(R.drawable.ic_mail, "Share app link", "Send the download link to a friend",
+        addRow(c, linkRow(R.drawable.ic_mail, "Share app link", "Send the download link to a friend",
                 v -> {
                     Intent s = new Intent(Intent.ACTION_SEND);
                     s.setType("text/plain");
@@ -4826,7 +4857,7 @@ public class SettingsActivity extends Activity {
                             + "https://github.com/Fury5645/floaty/releases/latest");
                     startActivity(Intent.createChooser(s, "Share Watchu"));
                 }));
-        lk.addView(linkRow(R.drawable.ic_download, "Share app file (APK)", "Send the installed app to a friend directly",
+        addRow(c, linkRow(R.drawable.ic_download, "Share app file (APK)", "Send the installed app to a friend directly",
                 v -> {
                     Intent s = new Intent(Intent.ACTION_SEND);
                     s.setType("application/vnd.android.package-archive");
@@ -4834,7 +4865,13 @@ public class SettingsActivity extends Activity {
                     s.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     startActivity(Intent.createChooser(s, "Share Watchu app"));
                 }));
-        box.addView(ui.text("Developed by SS", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
+
+        // About
+        head(box, "About", null, 22);
+        c = card(box);
+        c.addView(ui.medium("Watchu " + versionText(), 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 0));
+        c.addView(ui.text("Free for life. No ads. No premium.", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
+        c.addView(ui.text("Developed by SS", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 8));
 
         setContentView(frame);
     }
@@ -4891,7 +4928,20 @@ public class SettingsActivity extends Activity {
         return c;
     }
 
+    private void divider(LinearLayout box) {
+        View d = new View(this);
+        d.setBackgroundColor(ui.line);
+        box.addView(d, ui.lp(MATCH, 1, 0, 2, 0, 2));
+    }
+
+    /** Adds a row to a card, with a thin line above it when it is not the first. */
+    private void addRow(LinearLayout card, View row) {
+        if (card.getChildCount() > 0) divider(card);
+        card.addView(row);
+    }
+
     private void toggle(LinearLayout box, String title, String sub, final String key) {
+        if (box.getChildCount() > 0) divider(box);
         box.addView(ui.switchRow(title, sub, Prefs.getInt(p, key) == 1,
                 new CompoundButton.OnCheckedChangeListener() {
                     @Override
@@ -4908,11 +4958,13 @@ public class SettingsActivity extends Activity {
 
     private View linkRow(int iconRes, String title, String sub, View.OnClickListener l) {
         LinearLayout row = ui.horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, ui.dp(10), 0, ui.dp(10));
         row.setMinimumHeight(ui.dp(64));
         row.addView(ui.icon(iconRes, 24, ui.variant), ui.lp(ui.dp(24), ui.dp(24), 0, 0, 16, 0));
         LinearLayout t = ui.vertical();
         t.addView(ui.text(title, 16, ui.onSurface));
-        t.addView(ui.text(sub, 13, ui.variant));
+        t.addView(ui.text(sub, 13, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
         row.addView(t, new LinearLayout.LayoutParams(0, WRAP, 1f));
         row.setOnClickListener(l);
         return row;
@@ -5203,10 +5255,12 @@ final class Ui {
     /** A row with a title, optional smaller line, and a switch on the right. */
     LinearLayout switchRow(String title, String sub, boolean on, CompoundButton.OnCheckedChangeListener l) {
         LinearLayout row = horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(8));
         row.setMinimumHeight(dp(sub == null ? 52 : 64));
         LinearLayout labels = vertical();
         labels.addView(text(title, 16, onSurface));
-        if (sub != null) labels.addView(text(sub, 13, variant));
+        if (sub != null) labels.addView(text(sub, 13, variant), lp(MATCH, WRAP, 0, 2, 0, 0));
         row.addView(labels, new LinearLayout.LayoutParams(0, WRAP, 1f));
         row.addView(makeSwitch(on, l), lp(WRAP, WRAP, 12, 0, 0, 0));
         return row;
@@ -5893,6 +5947,10 @@ public class DeskActivity extends Activity {
             sb.append(b);
             sb.setSpan(new ForegroundColorSpan(0xCC8C93A3), start, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        int qs = sb.length();
+        sb.append("\n" + Quotes.today());
+        sb.setSpan(new ForegroundColorSpan(0x99E6E9F0), qs, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        sb.setSpan(new android.text.style.RelativeSizeSpan(0.75f), qs, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         info.setText(sb);
     }
 
@@ -6583,6 +6641,57 @@ final class Stats {
         if (h == 0) return r + " m";
         if (r == 0) return h + " h";
         return h + " h " + r + " m";
+    }
+}
+FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
+cat > 'app/src/main/java/com/floaty/timer/Quotes.java' <<'FLOATY_EOF'
+package com.floaty.timer;
+
+import java.util.Calendar;
+
+/** One short line of encouragement per day, shown in Desk mode. Original lines, written for Watchu. */
+final class Quotes {
+    private static final String[] LINES = {
+            "Small steps done today beat big plans left undone.",
+            "Focus is a habit you practise, one timer at a time.",
+            "Start before you feel ready. Momentum follows.",
+            "A calm mind learns faster than a rushed one.",
+            "Rest is part of the work, not the opposite of it.",
+            "Progress you can't see yet is still progress.",
+            "Do the hard part first, then the rest feels lighter.",
+            "Ten focused minutes are worth more than an hour of drifting.",
+            "You don't need perfect conditions, only a start.",
+            "Consistency turns effort into something you can rely on.",
+            "Each finished round is a small promise kept.",
+            "Slow and steady still gets you there.",
+            "Notice the distraction, then return to the task.",
+            "Your future self will thank you for today's first hour.",
+            "Good work is built from ordinary, repeated days.",
+            "Stop comparing your chapter one to someone else's last.",
+            "Clear the desk, clear the mind, then begin.",
+            "Effort you can measure is effort you can improve.",
+            "Breaks are where the learning settles in.",
+            "One more round. That is always enough to start.",
+            "Patience with yourself makes you more persistent.",
+            "The timer is simple. The showing up is the real skill.",
+            "Doubt shrinks when you move, even a little.",
+            "Work with the time you have, not the time you wish for.",
+            "Every page turned is a step closer to the goal.",
+            "Quiet focus is a quiet kind of strength.",
+            "Finish the round. Then decide what comes next.",
+            "Gentle discipline beats harsh guilt every time.",
+            "You are allowed to celebrate the small wins too.",
+            "Begin again. The count starts from where you are now."
+    };
+
+    private Quotes() {
+    }
+
+    /** The quote for today. The same all day, and a new one each day. */
+    static String today() {
+        int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
+        return LINES[(day + Calendar.getInstance().get(Calendar.YEAR) * 3) % LINES.length];
     }
 }
 FLOATY_EOF
@@ -7532,15 +7641,21 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 24;
+    static final int VERSION = 26;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Settings: rows have more room and thin lines between them, so nothing sits on top of anything else.\n\n"
+                    + "\u2022 Settings: Share Watchu is now its own section, and About holds the version and developer.\n\n"
+                    + "\u2022 Fixed: a timer you had not started no longer dims like a paused one. Desk mode quote is easier to read.",
+            "\u2022 A paused bubble fades to dim after 2 seconds. Tap it to bring it back.\n\n"
+                    + "\u2022 The paused bubble no longer pulses or glows.\n\n"
+                    + "\u2022 Desk mode shows a short quote of the day under the clock. There are 30, one for each day.",
             "\u2022 Style is now in two parts: App (colour) and Bubble (look). The preview stays on top and changes as you do.\n\n"
                     + "\u2022 New Reset buttons: Reset app colour, and Reset bubble to default. They apply at once.\n\n"
                     + "\u2022 Settings has clearer sections, each with a short description. Pomodoro break limit moved to Pomodoro, and Advanced is now Auto-pause.",
