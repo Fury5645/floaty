@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.26'
+        versionName '1.29'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -280,10 +280,34 @@ class BubbleView extends View {
         pauseKind = v ? kind : 0;
     }
 
+    private static final long PAUSE_CYCLE = 2200L;
+    private float pmDigits = 1f;
+    private float pmIcon = 0f;
+
+    /**
+     * While paused, the time and a pause symbol take turns in the middle of the ring: 700 ms of time, a 350 ms
+     * crossfade, 800 ms of symbol, a 350 ms crossfade. Only opacity changes, so nothing moves or resizes.
+     */
+    private void pauseCycle() {
+        if (!paused || reduced) {
+            pmDigits = 1f;
+            pmIcon = 0f;
+            return;
+        }
+        long t = (SystemClock.uptimeMillis() - pauseStartAt) % PAUSE_CYCLE;
+        float k;
+        if (t < 700L) k = 0f;
+        else if (t < 1050L) k = (t - 700L) / 350f;
+        else if (t < 1850L) k = 1f;
+        else k = 1f - (t - 1850L) / 350f;
+        k = k * k * (3f - 2f * k);
+        pmDigits = 1f - k;
+        pmIcon = k;
+    }
+
     /** Slow soft glow, about 4 seconds a cycle. Static when Android animations are off. */
     private float breatheNow() {
-        // Static on purpose: a paused bubble no longer pulses.
-        if (true) return 1f;
+        if (reduced) return 1f;
         float ph = (SystemClock.uptimeMillis() % 4000L) / 4000f;
         return 0.62f + 0.38f * (0.5f + 0.5f * (float) Math.sin(ph * 2.0 * Math.PI - 1.5708f));
     }
@@ -449,7 +473,8 @@ class BubbleView extends View {
         boolean hasLabel = label != null;
         float breathe = paused ? breatheNow() : 1f;
         int pcol = paused ? pauseColor(accentC) : accentC;
-        int inkMain = paused ? withAlpha(ink, 155) : ink;
+        pauseCycle();
+        int inkMain = paused ? withAlpha(ink, Math.round(255f * pmDigits)) : ink;
 
         float base = pill ? (hasLabel ? h * 0.36f : h * 0.42f) : h * 0.27f;
         float avail = circle ? w * (ringOn ? 0.58f : 0.74f) : w * (ringOn ? 0.66f : 0.78f);
@@ -495,6 +520,28 @@ class BubbleView extends View {
             c.drawText(text, w / 2f, baseline, mainText);
         }
 
+        if (paused && pmIcon > 0.01f) {
+            // The pause symbol sits exactly where the time is, with a soft glow in the ring colour.
+            float ih = ms * 0.78f;
+            float bw = ih * 0.30f;
+            float gap = ih * 0.26f;
+            float top = cyMain - ih / 2f;
+            float bot = cyMain + ih / 2f;
+            float lx0 = w / 2f - gap / 2f - bw;
+            float rx0 = w / 2f + gap / 2f;
+            float[] ex = {2f, 4f, 7f};
+            int[] ga = {70, 38, 18};
+            for (int i = 0; i < 3; i++) {
+                float e = ex[i] * density;
+                fill.setColor(withAlpha(pcol, Math.round(ga[i] * pmIcon * breathe)));
+                c.drawRoundRect(lx0 - e, top - e, lx0 + bw + e, bot + e, bw * 0.3f + e, bw * 0.3f + e, fill);
+                c.drawRoundRect(rx0 - e, top - e, rx0 + bw + e, bot + e, bw * 0.3f + e, bw * 0.3f + e, fill);
+            }
+            fill.setColor(withAlpha(pcol, Math.round(255f * pmIcon)));
+            c.drawRoundRect(lx0, top, lx0 + bw, bot, bw * 0.3f, bw * 0.3f, fill);
+            c.drawRoundRect(rx0, top, rx0 + bw, bot, bw * 0.3f, bw * 0.3f, fill);
+        }
+
         if (hasLabel) {
             float ls = ms * (pill ? 0.34f : 0.36f);
             labelText.setTextSize(ls);
@@ -521,7 +568,7 @@ class BubbleView extends View {
                 c.drawRoundRect(ix + bw * 0.3f, iy, ix + bw * 1.3f, iy + bh, bw * 0.3f, bw * 0.3f, fill);
             }
         }
-        if (paused && !reduced) postInvalidateDelayed(50L);
+        if (paused && !reduced) postInvalidateDelayed(33L);
     }
 
     /** A rounded rectangle path that starts at the top middle and runs clockwise. */
@@ -1049,33 +1096,6 @@ public class FloatingService extends Service {
         }
     };
 
-    private boolean dimmed = false;
-    /** True once this timer has been started since the last reset. */
-    private boolean everRan = false;
-    private long pausedSinceDim = 0L;
-
-    /** After 2 seconds of a pause you chose, the bubble fades to a dim 35 percent. Tapping restores it. */
-    private void pauseDim() {
-        if (timerRunning) everRan = true;
-        // everRan is false until the timer has been started, so an idle timer does not dim.
-        boolean userPaused = bubble != null && bubble.paused && everRan && mode != Prefs.MODE_CLOCK
-                && !timerRunning && !alarming && !motionPaused && !screenPaused;
-        if (!userPaused) {
-            pausedSinceDim = 0L;
-            if (dimmed) {
-                dimmed = false;
-                if (bubble != null) bubble.animate().alpha(1f).setDuration(250L).start();
-            }
-            return;
-        }
-        long now = SystemClock.uptimeMillis();
-        if (pausedSinceDim == 0L) pausedSinceDim = now;
-        if (!dimmed && now - pausedSinceDim >= 2000L) {
-            dimmed = true;
-            bubble.animate().alpha(0.35f).setDuration(250L).start();
-        }
-    }
-
     private long lastStatE = 0L;
     private long statAcc = 0L;
 
@@ -1101,6 +1121,13 @@ public class FloatingService extends Service {
         lastStatE = now;
         logSync();
         if (statAcc >= 10000L) flushStats();
+    }
+
+    /** The auto-resume window after a motion pause, in milliseconds. */
+    private long motionWindowMs() {
+        int i = Prefs.getInt(prefs, Prefs.MOTION_WINDOW);
+        if (i < 0 || i >= Prefs.MOTION_WINDOW_SECS.length) i = 0;
+        return Prefs.MOTION_WINDOW_SECS[i] * 1000L;
     }
 
     private boolean logActive = false;
@@ -1164,7 +1191,6 @@ public class FloatingService extends Service {
         @Override
         public void run() {
             update();
-            pauseDim();
             statSync();
             saveSnapshotSoon();
             refreshNotification();
@@ -1494,8 +1520,6 @@ public class FloatingService extends Service {
         if (bubble == null) return;
         bubble.animate().cancel();
         bubble.setAlpha(1f);
-        dimmed = false;
-        pausedSinceDim = 0L;
         handler.removeCallbacks(fadeRun);
         if (Prefs.getInt(prefs, Prefs.FADE) == 1) handler.postDelayed(fadeRun, 5000L);
     }
@@ -1671,7 +1695,6 @@ public class FloatingService extends Service {
     /** Back to the start, paused. */
     private void resetState() {
         statSync();
-        everRan = false;
         logActive = false;
         pausedSince = 0L;
         screenPaused = false;
@@ -1705,7 +1728,6 @@ public class FloatingService extends Service {
 
     private void resumeInternal() {
         statSync();
-        everRan = true;
         baseElapsed = SystemClock.elapsedRealtime();
         timerRunning = true;
         update();
@@ -1766,7 +1788,7 @@ public class FloatingService extends Service {
             }
             return;
         }
-        if (motionPaused && !timerRunning && now - motionPausedAt <= 5000L && now - lastJerkAt > 800L
+        if (motionPaused && !timerRunning && now - motionPausedAt <= motionWindowMs() && now - lastJerkAt > 800L
                 && now - motionPausedAt > 800L) {
             toggleRun();
         }
@@ -2011,7 +2033,7 @@ public class FloatingService extends Service {
         if (timerRunning && !alarming && warnRem > 0L && warnRem <= 15000L) {
             ringOverride = ((now / 500L) % 2L == 0L) ? WARN_YELLOW : WARN_RED;
         }
-        if (motionPaused && !timerRunning && !alarming && now - motionPausedAt <= 5000L) {
+        if (motionPaused && !timerRunning && !alarming && now - motionPausedAt <= motionWindowMs()) {
             ringOverride = ((now / 400L) % 2L == 0L) ? WARN_YELLOW : WARN_RED;
         }
         boolean flash = alarming && ((now / 500L) % 2L == 0L);
@@ -4428,6 +4450,11 @@ final class Prefs {
     static final String MOTION_PAUSE = "motion_pause";
     /** 0 low, 1 medium (about three feet), 2 high. */
     static final String MOTION_SENS = "motion_sens";
+    /** How long a motion pause may auto-resume: 0 = 5 s (default), 1 = 15 s, 2 = 30 s, 3 = 60 s. After that it stays paused until tapped. */
+    static final String MOTION_WINDOW = "motion_window";
+    static final int[] MOTION_WINDOW_SECS = {5, 15, 30, 60, 2};
+    /** Order shown in Settings (2 s, 5 s, 15 s, 30 s, 1 min) as stored values. */
+    static final int[] MOTION_WINDOW_ORDER = {4, 0, 1, 2, 3};
 
     /** Saved presets, one per line: name|mode|cdMin|cdSec|work|short|long|rounds */
     static final String PRESETS = "presets_saved";
@@ -4532,6 +4559,7 @@ final class Prefs {
             case SCREEN_PAUSE: return 0;
             case MOTION_PAUSE: return 0;
             case MOTION_SENS: return 1;
+            case MOTION_WINDOW: return 0;
             case BUBBLE_MATCH: return 1;
             default: return 0;
         }
@@ -4712,12 +4740,18 @@ public class SettingsActivity extends Activity {
     private SharedPreferences p;
     private Ui ui;
 
+    static final String EXTRA_PAGE = "page";
+    static final String RELEASES_URL = "https://github.com/Fury5645/floaty/releases/latest";
+    private String page = "";
+
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         p = Prefs.get(this);
         ui = new Ui(this, p);
         ui.styleWindow(this);
+        String pg = getIntent().getStringExtra(EXTRA_PAGE);
+        page = pg == null ? "" : pg;
 
         FrameLayout frame = new FrameLayout(this);
         frame.setBackgroundColor(ui.surface);
@@ -4732,7 +4766,7 @@ public class SettingsActivity extends Activity {
         back.setContentDescription("Back");
         back.setOnClickListener(v -> finish());
         top.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-        top.addView(ui.medium("Settings", 22, ui.onSurface), ui.lp(WRAP, WRAP, 4, 0, 0, 0));
+        top.addView(ui.medium(pageTitle(), 22, ui.onSurface), ui.lp(WRAP, WRAP, 4, 0, 0, 0));
         column.addView(top, new LinearLayout.LayoutParams(MATCH, ui.dp(56)));
 
         ScrollView sv = new ScrollView(this);
@@ -4741,123 +4775,195 @@ public class SettingsActivity extends Activity {
         sv.addView(box, new FrameLayout.LayoutParams(MATCH, WRAP));
         column.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
+        switch (page) {
+            case "appearance": pageAppearance(box); break;
+            case "timer": pageTimer(box); break;
+            case "bubble": pageBubble(box); break;
+            case "stats": pageStats(box); break;
+            case "desk": pageDesk(box); break;
+            case "advanced": pageAdvanced(box); break;
+            case "help": pageHelp(box); break;
+            case "share": pageShare(box); break;
+            case "privacy": pagePrivacy(box); break;
+            case "about": pageAbout(box); break;
+            default: pageHub(box); break;
+        }
+        setContentView(frame);
+    }
+
+    private String pageTitle() {
+        switch (page) {
+            case "appearance": return "Appearance";
+            case "timer": return "Timer";
+            case "bubble": return "Floating bubble";
+            case "stats": return "Statistics";
+            case "desk": return "Desk mode";
+            case "advanced": return "Advanced";
+            case "help": return "Help";
+            case "share": return "Share Watchu";
+            case "privacy": return "Privacy";
+            case "about": return "About";
+            default: return "Settings";
+        }
+    }
+
+    private void open(String pg) {
+        startActivity(new Intent(this, SettingsActivity.class).putExtra(EXTRA_PAGE, pg));
+    }
+
+    private void refreshService() {
+        if (FloatingService.active) {
+            Intent i = new Intent(SettingsActivity.this, FloatingService.class);
+            i.setAction(FloatingService.ACTION_REFRESH);
+            startService(i);
+        }
+    }
+
+    // ---- main page: categories only
+
+    private void pageHub(LinearLayout box) {
         LinearLayout c;
-        // Appearance
-        head(box, "Appearance", "Light or dark. The app colour is in the Style tab.", 12);
+        head(box, "Personalise", null, 12);
         c = card(box);
-        c.addView(ui.text("Theme", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 0, 0, 8));
+        addRow(c, linkRow(R.drawable.ic_nav_style, "Appearance", "Light, dark and AMOLED", true, v -> open("appearance")));
+        addRow(c, linkRow(R.drawable.ic_nav_timer, "Timer", "Pomodoro, alerts and seconds", true, v -> open("timer")));
+        addRow(c, linkRow(R.drawable.ic_shape_circle, "Floating bubble", "Lock, snap and fade", true, v -> open("bubble")));
+        addRow(c, linkRow(R.drawable.ic_nav_stats, "Statistics", "Daily goal and exam date", true, v -> open("stats")));
+        addRow(c, linkRow(R.drawable.ic_desk, "Desk mode", "Brightness and burn-in care", true, v -> open("desk")));
+        head(box, "More", null, 22);
+        c = card(box);
+        addRow(c, linkRow(R.drawable.ic_gear, "Advanced", "Pause when the screen turns off or the phone moves", true,
+                v -> open("advanced")));
+        addRow(c, linkRow(R.drawable.ic_help, "Help", "Guide, tips, what's new and the quick settings tile", true,
+                v -> open("help")));
+        head(box, "App", null, 22);
+        c = card(box);
+        addRow(c, linkRow(R.drawable.ic_reset, "Reset to default", "Settings go back to how they started. Your stats stay.",
+                false, v -> confirmReset()));
+        addRow(c, linkRow(R.drawable.ic_share, "Share Watchu", "Send the app file or the download link", true,
+                v -> open("share")));
+        addRow(c, linkRow(R.drawable.ic_shield, "Privacy", "What the app can and cannot do", true, v -> open("privacy")));
+        addRow(c, linkRow(R.drawable.ic_info, "About", "Version, updates and feedback", true, v -> open("about")));
+    }
+
+    // ---- category pages
+
+    private void pageAppearance(LinearLayout box) {
+        LinearLayout c = card(box);
+        c.addView(ui.text("Theme", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
         c.addView(ui.segmented(new String[]{"Auto", "Light", "Dark", "AMOLED"},
                 Prefs.getInt(p, Prefs.THEME), v -> {
                     p.edit().putInt(Prefs.THEME, v).apply();
                     recreate();
-                }), ui.lp(MATCH, ui.dp(40), 0, 0, 0, 0));
+                }), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 0));
         c.addView(ui.text("Auto follows your phone. AMOLED is pure black and saves battery on OLED screens.",
-                13, ui.variant), ui.lp(MATCH, WRAP, 0, 6, 0, 4));
+                13, ui.variant), ui.lp(MATCH, WRAP, 0, 8, 0, 4));
+        head(box, "App colour", "Pick it in the Style tab. The bubble can match it or keep its own colour.", 22);
+    }
 
-        // Bubble
-        head(box, "Bubble", "How the floating timer behaves. Its look is in the Style tab.", 22);
-        c = card(box);
-        toggle(c, "Lock position", "Stops accidental dragging", Prefs.LOCK);
-        toggle(c, "Snap to edge", "Sticks to the nearest side of the screen", Prefs.SNAP);
-        toggle(c, "Fade when idle", "Goes see-through after 5 seconds, solid on touch", Prefs.FADE);
-        toggle(c, "Show seconds on timers", "Off shows minutes only, like 25m. Clock has its own switch.",
-                Prefs.TIMER_SECS);
-
-        // Pomodoro
-        head(box, "Pomodoro", "Focus and break rounds.", 22);
-        c = card(box);
+    private void pageTimer(LinearLayout box) {
+        head(box, "Pomodoro", "Focus and break rounds.", 12);
+        LinearLayout c = card(box);
         toggle(c, "Auto-start next phase", "Off means it waits for your tap", Prefs.AUTONEXT);
         toggle(c, "\"Skip break?\" prompt", "Shown on the bubble when a break starts", Prefs.SKIPPROMPT);
         toggle(c, "Cycle counter", "Shows the cycle number on the bubble", Prefs.CYCLES);
         toggle(c, "Limit Pomodoro breaks",
                 "Short breaks up to a fifth of focus time, long breaks up to two thirds of it (max 30 min).",
                 Prefs.LIMIT_BREAKS);
-
-        // Alerts
+        head(box, "Display", null, 22);
+        c = card(box);
+        toggle(c, "Show seconds on timers", "Off shows minutes only, like 25m. Clock has its own switch.",
+                Prefs.TIMER_SECS);
         head(box, "Alerts", "What happens when a timer ends.", 22);
         c = card(box);
         toggle(c, "Sound", "A short chime. Quiet on silent mode and Do Not Disturb", Prefs.SOUND);
         toggle(c, "Vibration", null, Prefs.VIBRATE);
+    }
 
-        // Desk mode
-        head(box, "Desk mode", "The full screen clock for your table.", 22);
+    private void pageBubble(LinearLayout box) {
+        head(box, "Behaviour", "How the bubble acts. Its look is in the Style tab.", 12);
+        LinearLayout c = card(box);
+        toggle(c, "Lock position", "Stops accidental dragging", Prefs.LOCK);
+        toggle(c, "Snap to edge", "Sticks to the nearest side of the screen", Prefs.SNAP);
+        toggle(c, "Fade when idle", "Goes see-through after 5 seconds, solid on touch", Prefs.FADE);
+    }
+
+    private void pageStats(LinearLayout box) {
+        head(box, "Your goal", "Change these on the Stats tab: tap the goal on Today, and Exam on This month.", 12);
+        LinearLayout c = card(box);
+        int goal = Prefs.getInt(p, Prefs.GOAL_MIN);
+        int ex = Stats.examDays(p);
+        addRow(c, infoRow(R.drawable.ic_nav_stats, "Daily goal", Stats.dur(goal * 60)));
+        addRow(c, infoRow(R.drawable.ic_check, "Exam countdown", ex < 0 ? "Not set"
+                : (ex == 0 ? "Exam day" : "Exam in " + ex + (ex == 1 ? " day" : " days"))));
+        head(box, "Colours", null, 22);
         c = card(box);
-        c.addView(ui.text("Brightness", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 6, 0, 8));
+        c.addView(ui.text("Green means the goal was met, amber half or more, and red under half. "
+                + "The numbers always show next to the colour.", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 10, 0, 10));
+        head(box, "Your stats are safe", "Reset to default never deletes stats, streaks, stars or presets.", 22);
+    }
+
+    private void pageDesk(LinearLayout box) {
+        head(box, "The full screen clock for your table.", null, 12);
+        LinearLayout c = card(box);
+        c.addView(ui.text("Brightness", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
         c.addView(ui.segmented(new String[]{"Very dim", "Dim", "Normal"}, Prefs.getInt(p, Prefs.DESK_BRIGHT),
-                v -> p.edit().putInt(Prefs.DESK_BRIGHT, v).apply()), ui.lp(MATCH, ui.dp(40), 0, 0, 0, 6));
+                v -> p.edit().putInt(Prefs.DESK_BRIGHT, v).apply()), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 6));
         toggle(c, "Pure black background", "For AMOLED phones. Off gives a very dark grey. Always on with the AMOLED theme.",
                 Prefs.DESK_BLACK);
         toggle(c, "Slowly move the clock",
                 "Shifts it a little every minute to protect AMOLED phones from burn-in.", Prefs.DESK_MOVE);
+    }
 
-        // Advanced
-        head(box, "Auto-pause", "The timer pauses by itself in these cases. Not during Pomodoro breaks.", 22);
-        c = card(box);
+    private void pageAdvanced(LinearLayout box) {
+        head(box, "Auto-pause", "The timer pauses by itself in these cases. Not during Pomodoro breaks.", 12);
+        LinearLayout c = card(box);
         toggle(c, "Pause when screen turns off",
                 "Stays paused until you tap the bubble. Not used by Clock.", Prefs.SCREEN_PAUSE);
         toggle(c, "Pause when phone moves",
-                "Pauses when the phone is moved about three feet. If it stops within 5 seconds the timer "
-                        + "continues; otherwise it stays paused until you tap the bubble.",
+                "Pauses when the phone is moved about three feet. If it stops within the time chosen below the "
+                        + "timer continues; otherwise it stays paused until you tap the bubble.",
                 Prefs.MOTION_PAUSE);
-        c.addView(ui.text("Motion sensitivity", 15, ui.onSurface), ui.lp(MATCH, WRAP, 0, 4, 0, 8));
+        divider(c);
+        c.addView(ui.text("Motion sensitivity", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
         c.addView(ui.segmented(new String[]{"Low", "Medium", "High"}, Prefs.getInt(p, Prefs.MOTION_SENS),
                 v -> {
                     p.edit().putInt(Prefs.MOTION_SENS, v).apply();
-                    if (FloatingService.active) {
-                        Intent i = new Intent(SettingsActivity.this, FloatingService.class);
-                        i.setAction(FloatingService.ACTION_REFRESH);
-                        startService(i);
-                    }
-                }), ui.lp(MATCH, ui.dp(40), 0, 0, 0, 6));
-
-        // Help
-        head(box, "Help", "Guides, updates and feedback.", 22);
-        c = card(box);
-        addRow(c, linkRow(R.drawable.ic_help, "Quick guide", "Replay the step-by-step tutorial",
-                v -> startActivity(new Intent(this, GuideActivity.class))));
-        addRow(c, linkRow(R.drawable.ic_help, "More tips", "Handy things the tutorial skips",
-                v -> WhatsNew.showTips(this, ui.dark)));
-        addRow(c, linkRow(R.drawable.ic_plus, "Add to quick settings",
-                "Start and pause from the panel you pull down. Tap to add the Watchu tile.",
-                v -> addTile()));
-        addRow(c, linkRow(R.drawable.ic_check, "What's new", "See what changed in this version",
-                v -> WhatsNew.showNews(this, ui.dark)));
-        addRow(c, linkRow(R.drawable.ic_download, "Check for updates",
-                "Downloads the newest version. Install it over this one. You have version " + versionText() + ".",
-                v -> openLink(UPDATE_URL)));
-        addRow(c, linkRow(R.drawable.ic_mail, "Send feedback",
-                "Opens Telegram (WATCHU HQ). Nothing is sent automatically.",
-                v -> openLink(FEEDBACK_URL)));
-
-        // Privacy
-        head(box, "Privacy", null, 22);
-        LinearLayout card = ui.horizontal();
-        card.setGravity(Gravity.TOP);
-        card.setBackground(ui.rounded(ui.greenC, 20));
-        card.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
-        card.addView(ui.icon(R.drawable.ic_shield, 28, ui.onGreenC), ui.lp(ui.dp(28), ui.dp(28), 0, 0, 14, 0));
-        LinearLayout txt = ui.vertical();
-        txt.addView(ui.medium("No data collected", 16, ui.onGreenC));
-        txt.addView(ui.text("Watchu does not collect, store or share personal data. It has no internet "
-                + "permission, so it cannot send anything anywhere. Your settings stay on this device.",
-                14, ui.onGreenC), ui.lp(MATCH, WRAP, 0, 4, 0, 0));
-        card.addView(txt, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        box.addView(card, ui.lp(MATCH, WRAP, 0, 0, 0, 0));
-
-        // Share
-        head(box, "Share Watchu", "Send the app to a friend.", 22);
-        c = card(box);
-        addRow(c, linkRow(R.drawable.ic_download, "Download link", "Opens the Watchu download page",
-                v -> openLink("https://github.com/Fury5645/floaty/releases/latest")));
-        addRow(c, linkRow(R.drawable.ic_mail, "Share app link", "Send the download link to a friend",
+                    refreshService();
+                }), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
+        divider(c);
+        c.addView(ui.text("Auto-resume window", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 2));
+        c.addView(ui.text("If the phone is still for longer than this, the timer stays paused for good until you tap it.",
+                13, ui.variant), ui.lp(MATCH, WRAP, 0, 0, 0, 8));
+        int stored = Prefs.getInt(p, Prefs.MOTION_WINDOW);
+        int pos = 1;
+        for (int i = 0; i < Prefs.MOTION_WINDOW_ORDER.length; i++) {
+            if (Prefs.MOTION_WINDOW_ORDER[i] == stored) pos = i;
+        }
+        c.addView(ui.segmented(new String[]{"2 s", "5 s", "15 s", "30 s", "1 min"}, pos,
                 v -> {
-                    Intent s = new Intent(Intent.ACTION_SEND);
-                    s.setType("text/plain");
-                    s.putExtra(Intent.EXTRA_TEXT, "Watchu, a free floating timer. No ads, no premium. "
-                            + "https://github.com/Fury5645/floaty/releases/latest");
-                    startActivity(Intent.createChooser(s, "Share Watchu"));
-                }));
-        addRow(c, linkRow(R.drawable.ic_download, "Share app file (APK)", "Send the installed app to a friend directly",
+                    p.edit().putInt(Prefs.MOTION_WINDOW, Prefs.MOTION_WINDOW_ORDER[v]).apply();
+                    refreshService();
+                }), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
+    }
+
+    private void pageHelp(LinearLayout box) {
+        LinearLayout c = card(box);
+        addRow(c, linkRow(R.drawable.ic_help, "Quick guide", "Replay the step-by-step tutorial", false,
+                v -> startActivity(new Intent(this, GuideActivity.class))));
+        addRow(c, linkRow(R.drawable.ic_help, "More tips", "Handy things the tutorial skips", false,
+                v -> WhatsNew.showTips(this, ui.dark)));
+        addRow(c, linkRow(R.drawable.ic_check, "What's new", "See what changed in this version", false,
+                v -> WhatsNew.showNews(this, ui.dark)));
+        addRow(c, linkRow(R.drawable.ic_plus, "Add to quick settings",
+                "Start and pause from the panel you pull down. Tap to add the Watchu tile.", false,
+                v -> addTile()));
+    }
+
+    private void pageShare(LinearLayout box) {
+        LinearLayout c = card(box);
+        addRow(c, linkRow(R.drawable.ic_apk, "Share the app file (APK)",
+                "Sends the installed app straight to a friend", false,
                 v -> {
                     Intent s = new Intent(Intent.ACTION_SEND);
                     s.setType("application/vnd.android.package-archive");
@@ -4865,15 +4971,96 @@ public class SettingsActivity extends Activity {
                     s.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     startActivity(Intent.createChooser(s, "Share Watchu app"));
                 }));
+        addRow(c, linkRow(R.drawable.ic_link, "Share the download link",
+                "Sends the official download page", false,
+                v -> {
+                    Intent s = new Intent(Intent.ACTION_SEND);
+                    s.setType("text/plain");
+                    s.putExtra(Intent.EXTRA_TEXT, "Watchu, a free floating timer. No ads, no premium. " + RELEASES_URL);
+                    startActivity(Intent.createChooser(s, "Share Watchu"));
+                }));
+    }
 
-        // About
-        head(box, "About", null, 22);
-        c = card(box);
-        c.addView(ui.medium("Watchu " + versionText(), 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 0));
+    private void pagePrivacy(LinearLayout box) {
+        LinearLayout card = ui.horizontal();
+        card.setGravity(Gravity.TOP);
+        card.setBackground(ui.rounded(ui.greenC, 20));
+        card.setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(16));
+        card.addView(ui.icon(R.drawable.ic_shield, 28, ui.onGreenC), ui.lp(ui.dp(28), ui.dp(28), 0, 0, 14, 0));
+        LinearLayout txt = ui.vertical();
+        txt.addView(ui.medium("Nothing leaves your phone", 16, ui.onGreenC));
+        txt.addView(ui.text("Watchu has no internet permission, so it cannot send anything anywhere. It shows no ads "
+                + "and collects no data. Your settings, stats and session times stay on this device.",
+                14, ui.onGreenC), ui.lp(MATCH, WRAP, 0, 4, 0, 0));
+        card.addView(txt, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        box.addView(card, ui.lp(MATCH, WRAP, 0, 12, 0, 0));
+        head(box, "What it asks for", "Only what the bubble needs.", 22);
+        LinearLayout c = card(box);
+        addRow(c, infoRow(R.drawable.ic_shape_circle, "Display over other apps", "Shows the floating bubble"));
+        addRow(c, infoRow(R.drawable.ic_nav_timer, "Keep running", "Lets the timer keep counting while the bubble is shown"));
+        addRow(c, infoRow(R.drawable.ic_tile, "Notifications", "Shows the running timer and alerts"));
+        addRow(c, infoRow(R.drawable.ic_vib_on, "Vibration", "Vibrates when a timer ends"));
+    }
+
+    private void pageAbout(LinearLayout box) {
+        LinearLayout c = card(box);
+        c.addView(ui.medium("Watchu", 22, ui.onSurface), ui.lp(MATCH, WRAP, 0, 10, 0, 0));
+        c.addView(ui.text("Version " + versionText(), 15, ui.onSurface), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
         c.addView(ui.text("Free for life. No ads. No premium.", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
         c.addView(ui.text("Developed by SS", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 8));
+        head(box, "Updates and feedback", null, 22);
+        c = card(box);
+        addRow(c, linkRow(R.drawable.ic_download, "Check for updates",
+                "Installed: " + versionText() + ". Latest: unknown until you check the download page.", false,
+                v -> askUpdate()));
+        addRow(c, linkRow(R.drawable.ic_mail, "Send feedback",
+                "Opens Telegram (WATCHU HQ). Nothing is sent automatically.", false,
+                v -> openLink(FEEDBACK_URL)));
+    }
 
-        setContentView(frame);
+    // ---- actions
+
+    private AlertDialog.Builder dialog() {
+        return new AlertDialog.Builder(this, ui.dark
+                ? android.R.style.Theme_DeviceDefault_Dialog_Alert
+                : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+    }
+
+    /** Watchu has no internet permission, so it only opens the official page. The browser does the rest. */
+    private void askUpdate() {
+        dialog().setTitle("Check for updates")
+                .setMessage("Installed: version " + versionText() + "\n"
+                        + "Latest: unknown until you check the download page.\n\n"
+                        + "Watchu never goes online by itself. The page opens in your browser. "
+                        + "Download the newest app file there and install it over this one. Your settings and stats stay.")
+                .setPositiveButton("Open download page", (d, w) -> openLink(RELEASES_URL))
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void confirmReset() {
+        dialog().setTitle("Reset to default?")
+                .setMessage("These go back to how they were when you first installed Watchu: theme and colours, "
+                        + "the bubble's look and behaviour, alerts, Pomodoro options, Desk mode and auto-pause.\n\n"
+                        + "These are kept: your statistics, streaks, stars, saved presets, daily goal, exam date, "
+                        + "timer times and the bubble's position.")
+                .setPositiveButton("Reset", (d, w) -> resetSettings())
+                .setNegativeButton("Cancel", null).show();
+    }
+
+    private void resetSettings() {
+        String[] keys = {Prefs.THEME, Prefs.APP_COLOR, Prefs.BUBBLE_MATCH, Prefs.BG, Prefs.BG2, Prefs.BGMODE,
+                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
+                Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
+                Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
+                Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
+                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.DESK_BRIGHT, Prefs.DESK_BLACK, Prefs.DESK_MOVE};
+        SharedPreferences.Editor ed = p.edit();
+        for (String k : keys) ed.remove(k);
+        ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[0]);
+        ed.apply();
+        refreshService();
+        Toast.makeText(this, "Settings reset", Toast.LENGTH_SHORT).show();
+        recreate();
     }
 
     /** Asks Android to add the Quick Settings tile (Android 13 and newer), otherwise shows how to do it by hand. */
@@ -4956,17 +5143,30 @@ public class SettingsActivity extends Activity {
                 }));
     }
 
-    private View linkRow(int iconRes, String title, String sub, View.OnClickListener l) {
+    /** A tappable row: icon in a soft tile, title, one line under it, and an optional arrow. */
+    private View linkRow(int iconRes, String title, String sub, boolean arrow, View.OnClickListener l) {
+        LinearLayout row = infoRow(iconRes, title, sub);
+        if (arrow) {
+            row.addView(ui.icon(R.drawable.ic_chevron, 20, ui.variant), ui.lp(ui.dp(20), ui.dp(20), 8, 0, 0, 0));
+        }
+        row.setOnClickListener(l);
+        return row;
+    }
+
+    private LinearLayout infoRow(int iconRes, String title, String sub) {
         LinearLayout row = ui.horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(0, ui.dp(10), 0, ui.dp(10));
         row.setMinimumHeight(ui.dp(64));
-        row.addView(ui.icon(iconRes, 24, ui.variant), ui.lp(ui.dp(24), ui.dp(24), 0, 0, 16, 0));
+        LinearLayout tile = ui.horizontal();
+        tile.setGravity(Gravity.CENTER);
+        tile.setBackground(ui.rounded(Charts.alpha(ui.primary, 0x26), 12));
+        tile.addView(ui.icon(iconRes, 22, ui.primary));
+        row.addView(tile, ui.lp(ui.dp(40), ui.dp(40), 0, 0, 14, 0));
         LinearLayout t = ui.vertical();
         t.addView(ui.text(title, 16, ui.onSurface));
         t.addView(ui.text(sub, 13, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 0));
         row.addView(t, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        row.setOnClickListener(l);
         return row;
     }
 
@@ -5331,6 +5531,108 @@ cat > 'app/src/main/res/drawable/ic_back.xml' <<'FLOATY_EOF'
     <path
         android:fillColor="#00000000"
         android:pathData="M19,12 H5 M12,19 l-7,-7 7,-7"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>
+FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
+cat > 'app/src/main/res/drawable/ic_apk.xml' <<'FLOATY_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,2 l9,5 v10 l-9,5 -9,-5 V7 z M3,7 l9,5 9,-5 M12,12 v10"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>
+FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
+cat > 'app/src/main/res/drawable/ic_chevron.xml' <<'FLOATY_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M9,6 l6,6 -6,6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>
+FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
+cat > 'app/src/main/res/drawable/ic_info.xml' <<'FLOATY_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,3 a9,9 0 1,0 0,18 a9,9 0 0,0 0,-18 z M12,11 v6 M12,7.5 v.01"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>
+FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
+cat > 'app/src/main/res/drawable/ic_link.xml' <<'FLOATY_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M10,13 a5,5 0 0,0 7.5,.5 l3,-3 a5,5 0 0,0 -7,-7 l-1.7,1.7 M14,11 a5,5 0 0,0 -7.5,-.5 l-3,3 a5,5 0 0,0 7,7 l1.7,-1.7"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>
+FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
+cat > 'app/src/main/res/drawable/ic_reset.xml' <<'FLOATY_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M3,12 a9,9 0 1,0 3,-6.7 L3,8 M3,3 v5 h5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>
+FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
+cat > 'app/src/main/res/drawable/ic_share.xml' <<'FLOATY_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M18,8 a3,3 0 1,0 0,-6 a3,3 0 0,0 0,6 z M6,15 a3,3 0 1,0 0,-6 a3,3 0 0,0 0,6 z M18,22 a3,3 0 1,0 0,-6 a3,3 0 0,0 0,6 z M8.6,13.5 l6.8,4 M15.4,6.5 l-6.8,4"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
@@ -7641,21 +7943,28 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 26;
+    static final int VERSION = 29;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Settings is now a clean list of categories. Tap one to open its page.\n\n"
+                    + "\u2022 New Reset to default. It asks first, and keeps your stats, streaks, stars and presets.\n\n"
+                    + "\u2022 Share app file and Share download link are now two separate actions with their own icons.\n\n"
+                    + "\u2022 Check for updates opens the download page in your browser and shows your installed version.\n\n"
+                    + "\u2022 Auto-pause: the motion auto-resume window now has a 2 s option. Default stays 5 s.\n\n"
+                    + "\u2022 Paused timer: the time and a glowing pause symbol take turns inside the ring.\n\n"
+                    + "\u2022 Privacy page now lists what the app asks for and why.",
+            "\u2022 Auto-pause: choose how long a motion pause may auto-resume (5 s, 15 s, 30 s or 1 min). After that it stays paused until you tap. Default is still 5 s.",
+            "\u2022 Paused timer: inside the ring, the time and a glowing pause symbol now take turns. The bubble and its breathing ring stay as they were.",
             "\u2022 Settings: rows have more room and thin lines between them, so nothing sits on top of anything else.\n\n"
                     + "\u2022 Settings: Share Watchu is now its own section, and About holds the version and developer.\n\n"
-                    + "\u2022 Fixed: a timer you had not started no longer dims like a paused one. Desk mode quote is easier to read.",
-            "\u2022 A paused bubble fades to dim after 2 seconds. Tap it to bring it back.\n\n"
-                    + "\u2022 The paused bubble no longer pulses or glows.\n\n"
-                    + "\u2022 Desk mode shows a short quote of the day under the clock. There are 30, one for each day.",
+                    + "\u2022 Desk mode quote is easier to read.",
+            "\u2022 Desk mode shows a short quote of the day under the clock. There are 30, one for each day.",
             "\u2022 Style is now in two parts: App (colour) and Bubble (look). The preview stays on top and changes as you do.\n\n"
                     + "\u2022 New Reset buttons: Reset app colour, and Reset bubble to default. They apply at once.\n\n"
                     + "\u2022 Settings has clearer sections, each with a short description. Pomodoro break limit moved to Pomodoro, and Advanced is now Auto-pause.",
