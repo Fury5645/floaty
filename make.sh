@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.29'
+        versionName '1.30'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -3242,13 +3242,21 @@ public class MainActivity extends Activity {
         return page;
     }
 
+    private boolean moreStyle = false;
+
     private void fillStyle() {
         styleBox.removeAllViews();
 
         // app section
         styleBox.addView(ui.section("App"), lp(MATCH, WRAP, 0, 4, 0, 2));
-        styleBox.addView(ui.text("The colour of this app. Light and dark are in Settings.", 13, ui.variant),
+        styleBox.addView(ui.text("How this app looks. Auto follows your phone.", 13, ui.variant),
                 lp(MATCH, WRAP, 0, 0, 0, 10));
+        styleBox.addView(labelled("Theme", ui.segmented(new String[]{"Auto", "Light", "Dark", "Black"},
+                Prefs.getInt(p, Prefs.THEME), v -> {
+                    p.edit().putInt(Prefs.THEME, v).apply();
+                    changed(N_STYLE);
+                    recreate();
+                })), lp(MATCH, WRAP, 0, 0, 0, 12));
         styleBox.addView(ui.medium("App colour", 14, ui.variant), lp(MATCH, WRAP, 0, 0, 0, 6));
         LinearLayout appRow = ui.horizontal();
         final int curApp = Math.max(0, Math.min(Ui.APP_COLORS.length - 1, Prefs.getInt(p, Prefs.APP_COLOR)));
@@ -3275,19 +3283,20 @@ public class MainActivity extends Activity {
             appRow.addView(cell, new LinearLayout.LayoutParams(0, WRAP, 1f));
         }
         styleBox.addView(appRow, lp(MATCH, WRAP, 0, 0, 0, 6));
-        styleBox.addView(ui.switchRow("Match bubble colour", "The ring and accent of the floating bubble follow the app colour.",
+        styleBox.addView(ui.switchRow("Same colour as app", "The bubble ring follows the app colour.",
                 Prefs.getInt(p, Prefs.BUBBLE_MATCH) == 1, (b, on) -> {
                     SharedPreferences.Editor ed = p.edit().putInt(Prefs.BUBBLE_MATCH, on ? 1 : 0);
                     if (on) ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[curApp]);
                     ed.apply();
                     changed(N_STYLE);
                 }), lp(MATCH, WRAP, 0, 0, 0, 8));
-        TextView resetApp = ui.chip("Reset app colour", false, true);
+        TextView resetApp = ui.chip("Reset app look", false, true);
         resetApp.setOnClickListener(v -> {
             p.edit().putInt(Prefs.APP_COLOR, Prefs.defaultFor(Prefs.APP_COLOR))
+                    .putInt(Prefs.THEME, Prefs.THEME_AUTO)
                     .putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[0]).apply();
             changed(N_STYLE);
-            Toast.makeText(this, "App colour reset to Ocean", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "App look reset", Toast.LENGTH_SHORT).show();
             recreate();
         });
         styleBox.addView(resetApp, lp(WRAP, WRAP, 0, 0, 0, 16));
@@ -3321,6 +3330,21 @@ public class MainActivity extends Activity {
             fillTimer();
             changed(N_STYLE);
         })), lp(MATCH, WRAP, 0, 0, 0, 10));
+
+        // shape
+        styleBox.addView(labelled("Shape", shapeSegment()), lp(MATCH, WRAP, 0, 0, 0, 10));
+
+        styleBox.addView(slider("Size", Prefs.SIZE, 60, 240, "dp"), lp(MATCH, WRAP, 0, 0, 0, 2));
+        styleBox.addView(slider("See-through", Prefs.OPACITY, 30, 100, "%"), lp(MATCH, WRAP, 0, 0, 0, 8));
+
+        // everything else is folded away
+        TextView more = ui.chip(moreStyle ? "Fewer style options  \u25B4" : "More style options  \u25BE", moreStyle, true);
+        more.setOnClickListener(v -> {
+            moreStyle = !moreStyle;
+            fillStyle();
+        });
+        styleBox.addView(more, lp(WRAP, WRAP, 0, 4, 0, 12));
+        if (moreStyle) {
         if (analog) {
             styleBox.addView(labelled("Face", ui.segmented(new String[]{"Classic", "Minimal", "Wedge", "Ring"},
                     Prefs.getInt(p, Prefs.AFACE), v -> {
@@ -3328,10 +3352,6 @@ public class MainActivity extends Activity {
                         changed(N_STYLE);
                     })), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
-
-        // shape
-        styleBox.addView(labelled("Shape", shapeSegment()), lp(MATCH, WRAP, 0, 0, 0, 10));
-
         // font
         if (!analog) {
         Typeface[] faces = {
@@ -3347,14 +3367,14 @@ public class MainActivity extends Activity {
         }
 
         // ring
-        styleBox.addView(labelled("Ring", ui.segmented(new String[]{"Off", "Thin", "Medium", "Thick"},
+        styleBox.addView(labelled("Progress ring", ui.segmented(new String[]{"Off", "Thin", "Medium", "Thick"},
                 Prefs.getInt(p, Prefs.RING), v -> {
                     p.edit().putInt(Prefs.RING, v).apply();
                     changed(N_STYLE);
                 })), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         // fill
-        styleBox.addView(labelled("Fill", ui.segmented(new String[]{"Solid", "Gradient", "Animated"},
+        styleBox.addView(labelled("Background", ui.segmented(new String[]{"Solid", "Gradient", "Animated"},
                 Prefs.getInt(p, Prefs.BGMODE), v -> {
                     p.edit().putInt(Prefs.BGMODE, v).apply();
                     if (v != Prefs.BGMODE_GRADIENT && colorTarget == 1) colorTarget = 0;
@@ -3365,7 +3385,7 @@ public class MainActivity extends Activity {
         // colours
         FlowLayout targets = new FlowLayout(this, dp(8));
         boolean grad = Prefs.getInt(p, Prefs.BGMODE) == Prefs.BGMODE_GRADIENT;
-        String[] tn = {"Colour 1", "Colour 2", "Text", "Ring and label"};
+        String[] tn = {"Background colour", "Second colour", "Text colour", "Ring colour"};
         for (int i = 0; i < 4; i++) {
             if (i == 1 && !grad) continue;
             final int idx = i;
@@ -3380,8 +3400,7 @@ public class MainActivity extends Activity {
         styleBox.addView(swatches(), lp(MATCH, WRAP, 0, 0, 0, 10));
         if (customOpen) styleBox.addView(customPanel(colorTarget), lp(MATCH, WRAP, 0, 0, 0, 10));
 
-        styleBox.addView(slider("Size", Prefs.SIZE, 60, 240, "dp"), lp(MATCH, WRAP, 0, 0, 0, 2));
-        styleBox.addView(slider("Opacity", Prefs.OPACITY, 30, 100, "%"), lp(MATCH, WRAP, 0, 0, 0, 12));
+        }
         TextView resetBubble = ui.chip("Reset bubble to default", false, true);
         resetBubble.setOnClickListener(v -> resetBubbleStyle(curApp));
         styleBox.addView(resetBubble, lp(WRAP, WRAP, 0, 0, 0, 8));
@@ -3898,6 +3917,7 @@ public class MainActivity extends Activity {
                 ui.variant));
         addStat(cb, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
 
+        if (Prefs.getInt(p, Prefs.ADVANCED) == 1) {
         LinearLayout c3 = card();
         c3.setPadding(dp(16), dp(12), dp(16), dp(12));
         LinearLayout h3 = ui.horizontal();
@@ -3914,6 +3934,7 @@ public class MainActivity extends Activity {
         sv.textStrong = ui.onSurface;
         c3.addView(sv, lp(MATCH, dp(220), 0, 0, 0, 0));
         addStat(c3, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
+        }
     }
 
     private void statsMonth(java.util.TreeMap<Integer, Integer> m, int goal, int streak, int stars, int run,
@@ -4006,6 +4027,7 @@ public class MainActivity extends Activity {
 
         addStat(streakCard(streak, stars, run), lp(MATCH, WRAP, 0, 0, 0, 12), 1);
 
+        if (Prefs.getInt(p, Prefs.ADVANCED) == 1) {
         // exam countdown
         int examKey = p.getInt(Prefs.EXAM_DATE, 0);
         int examLeft = Stats.examDays(p);
@@ -4050,6 +4072,7 @@ public class MainActivity extends Activity {
             cx.addView(er);
         }
         addStat(cx, lp(MATCH, WRAP, 0, 0, 0, 12), 1);
+        }
     }
 
     private void pickExamDate() {
@@ -4450,6 +4473,8 @@ final class Prefs {
     static final String MOTION_PAUSE = "motion_pause";
     /** 0 low, 1 medium (about three feet), 2 high. */
     static final String MOTION_SENS = "motion_sens";
+    /** 1 shows the extra settings and stats cards. They keep working either way. */
+    static final String ADVANCED = "show_advanced";
     /** How long a motion pause may auto-resume: 0 = 5 s (default), 1 = 15 s, 2 = 30 s, 3 = 60 s. After that it stays paused until tapped. */
     static final String MOTION_WINDOW = "motion_window";
     static final int[] MOTION_WINDOW_SECS = {5, 15, 30, 60, 2};
@@ -4559,6 +4584,7 @@ final class Prefs {
             case SCREEN_PAUSE: return 0;
             case MOTION_PAUSE: return 0;
             case MOTION_SENS: return 1;
+            case ADVANCED: return 0;
             case MOTION_WINDOW: return 0;
             case BUBBLE_MATCH: return 1;
             default: return 0;
@@ -4776,7 +4802,6 @@ public class SettingsActivity extends Activity {
         column.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         switch (page) {
-            case "appearance": pageAppearance(box); break;
             case "timer": pageTimer(box); break;
             case "bubble": pageBubble(box); break;
             case "stats": pageStats(box); break;
@@ -4793,7 +4818,6 @@ public class SettingsActivity extends Activity {
 
     private String pageTitle() {
         switch (page) {
-            case "appearance": return "Appearance";
             case "timer": return "Timer";
             case "bubble": return "Floating bubble";
             case "stats": return "Statistics";
@@ -4823,19 +4847,26 @@ public class SettingsActivity extends Activity {
 
     private void pageHub(LinearLayout box) {
         LinearLayout c;
-        head(box, "Personalise", null, 12);
+        head(box, "Personalise", "Theme and colours are in the Style tab.", 12);
         c = card(box);
-        addRow(c, linkRow(R.drawable.ic_nav_style, "Appearance", "Light, dark and AMOLED", true, v -> open("appearance")));
-        addRow(c, linkRow(R.drawable.ic_nav_timer, "Timer", "Pomodoro, alerts and seconds", true, v -> open("timer")));
-        addRow(c, linkRow(R.drawable.ic_shape_circle, "Floating bubble", "Lock, snap and fade", true, v -> open("bubble")));
-        addRow(c, linkRow(R.drawable.ic_nav_stats, "Statistics", "Daily goal and exam date", true, v -> open("stats")));
-        addRow(c, linkRow(R.drawable.ic_desk, "Desk mode", "Brightness and burn-in care", true, v -> open("desk")));
+        addRow(c, linkRow(R.drawable.ic_nav_timer, "Timer", "Pomodoro, sound and seconds", true, v -> open("timer")));
+        addRow(c, linkRow(R.drawable.ic_shape_circle, "Floating bubble", "Lock, edge and hiding", true, v -> open("bubble")));
+        addRow(c, linkRow(R.drawable.ic_nav_stats, "Statistics", "Your daily goal", true, v -> open("stats")));
+        addRow(c, linkRow(R.drawable.ic_desk, "Desk mode", "Screen brightness", true, v -> open("desk")));
         head(box, "More", null, 22);
         c = card(box);
-        addRow(c, linkRow(R.drawable.ic_gear, "Advanced", "Pause when the screen turns off or the phone moves", true,
-                v -> open("advanced")));
+        if (Prefs.getInt(p, Prefs.ADVANCED) == 1) {
+            addRow(c, linkRow(R.drawable.ic_gear, "Advanced", "Pause by itself when the screen goes off or the phone moves",
+                    true, v -> open("advanced")));
+        }
         addRow(c, linkRow(R.drawable.ic_help, "Help", "Guide, tips, what's new and the quick settings tile", true,
                 v -> open("help")));
+        if (c.getChildCount() > 0) divider(c);
+        c.addView(ui.switchRow("Show advanced options", "Shows extra settings and stats. Everything keeps working either way.",
+                Prefs.getInt(p, Prefs.ADVANCED) == 1, (b, on) -> {
+                    p.edit().putInt(Prefs.ADVANCED, on ? 1 : 0).apply();
+                    recreate();
+                }));
         head(box, "App", null, 22);
         c = card(box);
         addRow(c, linkRow(R.drawable.ic_reset, "Reset to default", "Settings go back to how they started. Your stats stay.",
@@ -4845,95 +4876,71 @@ public class SettingsActivity extends Activity {
         addRow(c, linkRow(R.drawable.ic_shield, "Privacy", "What the app can and cannot do", true, v -> open("privacy")));
         addRow(c, linkRow(R.drawable.ic_info, "About", "Version, updates and feedback", true, v -> open("about")));
     }
-
-    // ---- category pages
-
-    private void pageAppearance(LinearLayout box) {
-        LinearLayout c = card(box);
-        c.addView(ui.text("Theme", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
-        c.addView(ui.segmented(new String[]{"Auto", "Light", "Dark", "AMOLED"},
-                Prefs.getInt(p, Prefs.THEME), v -> {
-                    p.edit().putInt(Prefs.THEME, v).apply();
-                    recreate();
-                }), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 0));
-        c.addView(ui.text("Auto follows your phone. AMOLED is pure black and saves battery on OLED screens.",
-                13, ui.variant), ui.lp(MATCH, WRAP, 0, 8, 0, 4));
-        head(box, "App colour", "Pick it in the Style tab. The bubble can match it or keep its own colour.", 22);
-    }
-
     private void pageTimer(LinearLayout box) {
         head(box, "Pomodoro", "Focus and break rounds.", 12);
         LinearLayout c = card(box);
-        toggle(c, "Auto-start next phase", "Off means it waits for your tap", Prefs.AUTONEXT);
-        toggle(c, "\"Skip break?\" prompt", "Shown on the bubble when a break starts", Prefs.SKIPPROMPT);
-        toggle(c, "Cycle counter", "Shows the cycle number on the bubble", Prefs.CYCLES);
-        toggle(c, "Limit Pomodoro breaks",
-                "Short breaks up to a fifth of focus time, long breaks up to two thirds of it (max 30 min).",
-                Prefs.LIMIT_BREAKS);
+        toggle(c, "Start next round by itself", "Off means it waits for your tap", Prefs.AUTONEXT);
+        toggle(c, "Ask to skip breaks", "Shows \"Skip break?\" on the bubble when a break starts", Prefs.SKIPPROMPT);
+        toggle(c, "Show round number", "Shows which round you are on, on the bubble", Prefs.CYCLES);
+        if (Prefs.getInt(p, Prefs.ADVANCED) == 1) {
+            toggle(c, "Keep breaks short",
+                    "Short breaks up to a fifth of focus time, long breaks up to two thirds of it (max 30 min).",
+                    Prefs.LIMIT_BREAKS);
+        }
         head(box, "Display", null, 22);
         c = card(box);
-        toggle(c, "Show seconds on timers", "Off shows minutes only, like 25m. Clock has its own switch.",
+        toggle(c, "Show seconds", "Off shows minutes only, like 25m. Clock has its own switch.",
                 Prefs.TIMER_SECS);
-        head(box, "Alerts", "What happens when a timer ends.", 22);
+        head(box, "When a timer ends", null, 22);
         c = card(box);
         toggle(c, "Sound", "A short chime. Quiet on silent mode and Do Not Disturb", Prefs.SOUND);
         toggle(c, "Vibration", null, Prefs.VIBRATE);
     }
-
     private void pageBubble(LinearLayout box) {
-        head(box, "Behaviour", "How the bubble acts. Its look is in the Style tab.", 12);
+        head(box, "Behaviour", "How the bubble acts. How it looks is in the Style tab.", 12);
         LinearLayout c = card(box);
         toggle(c, "Lock position", "Stops accidental dragging", Prefs.LOCK);
-        toggle(c, "Snap to edge", "Sticks to the nearest side of the screen", Prefs.SNAP);
-        toggle(c, "Fade when idle", "Goes see-through after 5 seconds, solid on touch", Prefs.FADE);
+        toggle(c, "Stick to screen edge", "Moves to the nearest side when you let go", Prefs.SNAP);
+        toggle(c, "Hide when not used", "Goes see-through after 5 seconds, solid on touch", Prefs.FADE);
     }
-
     private void pageStats(LinearLayout box) {
-        head(box, "Your goal", "Change these on the Stats tab: tap the goal on Today, and Exam on This month.", 12);
+        head(box, "Your goal", "Change it on the Stats tab: tap the goal on Today.", 12);
         LinearLayout c = card(box);
         int goal = Prefs.getInt(p, Prefs.GOAL_MIN);
-        int ex = Stats.examDays(p);
         addRow(c, infoRow(R.drawable.ic_nav_stats, "Daily goal", Stats.dur(goal * 60)));
-        addRow(c, infoRow(R.drawable.ic_check, "Exam countdown", ex < 0 ? "Not set"
-                : (ex == 0 ? "Exam day" : "Exam in " + ex + (ex == 1 ? " day" : " days"))));
         head(box, "Colours", null, 22);
         c = card(box);
         c.addView(ui.text("Green means the goal was met, amber half or more, and red under half. "
                 + "The numbers always show next to the colour.", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 10, 0, 10));
         head(box, "Your stats are safe", "Reset to default never deletes stats, streaks, stars or presets.", 22);
     }
-
     private void pageDesk(LinearLayout box) {
-        head(box, "The full screen clock for your table.", null, 12);
+        head(box, "The full screen clock for your table. The screen is pure black, and the clock drifts a few "
+                + "pixels now and then to protect it.", null, 12);
         LinearLayout c = card(box);
         c.addView(ui.text("Brightness", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
         c.addView(ui.segmented(new String[]{"Very dim", "Dim", "Normal"}, Prefs.getInt(p, Prefs.DESK_BRIGHT),
-                v -> p.edit().putInt(Prefs.DESK_BRIGHT, v).apply()), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 6));
-        toggle(c, "Pure black background", "For AMOLED phones. Off gives a very dark grey. Always on with the AMOLED theme.",
-                Prefs.DESK_BLACK);
-        toggle(c, "Slowly move the clock",
-                "Shifts it a little every minute to protect AMOLED phones from burn-in.", Prefs.DESK_MOVE);
+                v -> p.edit().putInt(Prefs.DESK_BRIGHT, v).apply()), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
     }
-
     private void pageAdvanced(LinearLayout box) {
-        head(box, "Auto-pause", "The timer pauses by itself in these cases. Not during Pomodoro breaks.", 12);
+        head(box, "Pause by itself", "The timer pauses on its own in these cases. Not during Pomodoro breaks.", 12);
         LinearLayout c = card(box);
-        toggle(c, "Pause when screen turns off",
+        toggle(c, "Pause if screen goes off",
                 "Stays paused until you tap the bubble. Not used by Clock.", Prefs.SCREEN_PAUSE);
-        toggle(c, "Pause when phone moves",
-                "Pauses when the phone is moved about three feet. If it stops within the time chosen below the "
-                        + "timer continues; otherwise it stays paused until you tap the bubble.",
+        toggle(c, "Pause if phone is moved",
+                "Pauses when the phone is moved about three feet. If it is still again within the time chosen "
+                        + "below the timer continues; otherwise it stays paused until you tap the bubble.",
                 Prefs.MOTION_PAUSE);
         divider(c);
-        c.addView(ui.text("Motion sensitivity", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
-        c.addView(ui.segmented(new String[]{"Low", "Medium", "High"}, Prefs.getInt(p, Prefs.MOTION_SENS),
+        c.addView(ui.text("How easily it notices movement", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
+        c.addView(ui.segmented(new String[]{"Not very", "Normal", "Very"}, Prefs.getInt(p, Prefs.MOTION_SENS),
                 v -> {
                     p.edit().putInt(Prefs.MOTION_SENS, v).apply();
                     refreshService();
                 }), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
         divider(c);
-        c.addView(ui.text("Auto-resume window", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 2));
-        c.addView(ui.text("If the phone is still for longer than this, the timer stays paused for good until you tap it.",
+        c.addView(ui.text("Wait before staying paused", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 2));
+        c.addView(ui.text("If the phone is not still within this time, the timer stays paused until you tap it.",
                 13, ui.variant), ui.lp(MATCH, WRAP, 0, 0, 0, 8));
         int stored = Prefs.getInt(p, Prefs.MOTION_WINDOW);
         int pos = 1;
@@ -4946,7 +4953,6 @@ public class SettingsActivity extends Activity {
                     refreshService();
                 }), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
     }
-
     private void pageHelp(LinearLayout box) {
         LinearLayout c = card(box);
         addRow(c, linkRow(R.drawable.ic_help, "Quick guide", "Replay the step-by-step tutorial", false,
@@ -5010,9 +5016,10 @@ public class SettingsActivity extends Activity {
         c.addView(ui.text("Developed by SS", 14, ui.variant), ui.lp(MATCH, WRAP, 0, 2, 0, 8));
         head(box, "Updates and feedback", null, 22);
         c = card(box);
-        addRow(c, linkRow(R.drawable.ic_download, "Check for updates",
-                "Installed: " + versionText() + ". Latest: unknown until you check the download page.", false,
-                v -> askUpdate()));
+        addRow(c, linkRow(R.drawable.ic_download, "Update now",
+                "Installed: " + versionText() + ". Downloads the newest version in your browser. "
+                        + "Tap the downloaded file to install it over this one.", false,
+                v -> openLink(UPDATE_URL)));
         addRow(c, linkRow(R.drawable.ic_mail, "Send feedback",
                 "Opens Telegram (WATCHU HQ). Nothing is sent automatically.", false,
                 v -> openLink(FEEDBACK_URL)));
@@ -5027,16 +5034,6 @@ public class SettingsActivity extends Activity {
     }
 
     /** Watchu has no internet permission, so it only opens the official page. The browser does the rest. */
-    private void askUpdate() {
-        dialog().setTitle("Check for updates")
-                .setMessage("Installed: version " + versionText() + "\n"
-                        + "Latest: unknown until you check the download page.\n\n"
-                        + "Watchu never goes online by itself. The page opens in your browser. "
-                        + "Download the newest app file there and install it over this one. Your settings and stats stay.")
-                .setPositiveButton("Open download page", (d, w) -> openLink(RELEASES_URL))
-                .setNegativeButton("Cancel", null).show();
-    }
-
     private void confirmReset() {
         dialog().setTitle("Reset to default?")
                 .setMessage("These go back to how they were when you first installed Watchu: theme and colours, "
@@ -5053,7 +5050,8 @@ public class SettingsActivity extends Activity {
                 Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
                 Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
                 Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
-                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.DESK_BRIGHT, Prefs.DESK_BLACK, Prefs.DESK_MOVE};
+                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.DESK_BRIGHT, Prefs.DESK_BLACK, Prefs.DESK_MOVE,
+                Prefs.ADVANCED};
         SharedPreferences.Editor ed = p.edit();
         for (String k : keys) ed.remove(k);
         ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[0]);
@@ -5256,19 +5254,19 @@ final class Ui {
         int acc = APP_COLORS[ci];
         dark = themeId != Prefs.THEME_LIGHT;
         if (themeId == Prefs.THEME_LIGHT) {
-            surface = 0xFFF8F9FF;
-            container = 0xFFECEDF4;
-            high = 0xFFE1E2E9;
-            onSurface = 0xFF191C20;
-            variant = 0xFF43474E;
-            outline = 0xFF73777F;
-            primary = ci == 0 ? 0xFF415F91 : mix(acc, 0xFF000000, 0.5f);
+            surface = 0xFFF4F5F7;
+            container = 0xFFFFFFFF;
+            high = 0xFFE9EBEF;
+            onSurface = 0xFF14181F;
+            variant = 0xFF5B6472;
+            outline = 0xFF8A93A0;
+            primary = ci == 0 ? 0xFF2F5FD0 : mix(acc, 0xFF000000, 0.45f);
             onPrimary = 0xFFFFFFFF;
-            secC = ci == 0 ? 0xFFD6E3FF : mix(acc, 0xFFFFFFFF, 0.55f);
-            onSecC = ci == 0 ? 0xFF001B3E : mix(acc, 0xFF000000, 0.75f);
-            line = 0xFFD2D5DC;
-            greenC = 0xFFC3F0D6;
-            onGreenC = 0xFF00391F;
+            secC = ci == 0 ? 0xFFE3EAFB : mix(acc, 0xFFFFFFFF, 0.7f);
+            onSecC = ci == 0 ? 0xFF0F2A66 : mix(acc, 0xFF000000, 0.7f);
+            line = 0xFFDDE1E7;
+            greenC = 0xFFD6F2E2;
+            onGreenC = 0xFF0B4A2A;
         } else {
             boolean black = themeId == Prefs.THEME_AMOLED;
             surface = black ? 0xFF000000 : 0xFF101319;
@@ -6123,6 +6121,10 @@ public class DeskActivity extends Activity {
     private FrameLayout root;
     private int level;
     private long moveStep = -1L;
+    private int lastRw;
+    private int lastRh;
+    private int lastCw;
+    private int lastCh;
 
     private final Runnable hideBar = new Runnable() {
         @Override
@@ -6154,9 +6156,7 @@ public class DeskActivity extends Activity {
         w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         root = new FrameLayout(this);
-        boolean black = Prefs.getInt(p, Prefs.DESK_BLACK) == 1
-                || Ui.resolveTheme(this, p) == Prefs.THEME_AMOLED;
-        root.setBackgroundColor(black ? Color.BLACK : 0xFF0A0C10);
+        root.setBackgroundColor(Color.BLACK);
 
         bv = new BubbleView(this);
         root.addView(bv, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -6169,6 +6169,8 @@ public class DeskActivity extends Activity {
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         ilp.bottomMargin = dp(28);
+        ilp.leftMargin = dp(24);
+        ilp.rightMargin = dp(24);
         root.addView(info, ilp);
 
         // a short reminder of the gestures, gone after a few seconds
@@ -6389,17 +6391,35 @@ public class DeskActivity extends Activity {
             bv.setState(FloatingService.dText, FloatingService.dLabel, FloatingService.dProg,
                     FloatingService.dRing, FloatingService.dHl);
         }
-        if (Prefs.getInt(p, Prefs.DESK_MOVE) == 1) {
-            long step = System.currentTimeMillis() / 60000L;
-            if (step != moveStep) {
-                moveStep = step;
-                float[][] spots = {{0, 0}, {-1, -0.6f}, {1, 0.5f}, {-0.6f, 1}, {0.7f, -1}, {1, 1}, {-1, 0.2f}};
-                float[] sp = spots[(int) (step % spots.length)];
-                float rx = Math.max(0f, root.getWidth() - bv.getWidth()) / 2f * 0.9f;
-                float ry = Math.max(0f, root.getHeight() - bv.getHeight()) / 2f * 0.9f;
-                bv.animate().translationX(sp[0] * rx).translationY(sp[1] * ry).setDuration(2500L).start();
-                info.animate().translationX(sp[0] * rx * 0.5f).setDuration(2500L).start();
-            }
+        // A small drift every minute protects the screen. It is always worked out from the current screen and
+        // clock size, so the clock can never leave the screen, even right after the phone is rotated.
+        int rw = root.getWidth();
+        int rh = root.getHeight();
+        int cw = bv.getWidth();
+        int ch = bv.getHeight();
+        if (rw != lastRw || rh != lastRh || cw != lastCw || ch != lastCh) {
+            lastRw = rw;
+            lastRh = rh;
+            lastCw = cw;
+            lastCh = ch;
+            moveStep = -1L;
+            bv.animate().cancel();
+            info.animate().cancel();
+            bv.setTranslationX(0f);
+            bv.setTranslationY(0f);
+            info.setTranslationX(0f);
+        }
+        long step = System.currentTimeMillis() / 60000L;
+        if (step != moveStep && rw > 0 && rh > 0) {
+            moveStep = step;
+            float[][] spots = {{0, 0}, {-1, -0.6f}, {1, 0.5f}, {-0.6f, 1}, {0.7f, -1}, {1, 1}, {-1, 0.2f}};
+            float[] sp = spots[(int) (step % spots.length)];
+            float roomX = Math.max(0f, rw - cw) / 2f;
+            float roomY = Math.max(0f, rh - ch) / 2f;
+            float ax = Math.min(dp(18), roomX);
+            float ay = Math.min(dp(18), roomY);
+            bv.animate().translationX(sp[0] * ax).translationY(sp[1] * ay).setDuration(2500L).start();
+            info.animate().translationX(sp[0] * Math.min(dp(4), ax)).setDuration(2500L).start();
         }
     }
 }
@@ -7943,15 +7963,22 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 29;
+    static final int VERSION = 30;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Simpler: Show advanced options (in Settings, off by default) hides the extras. Everything keeps working.\n\n"
+                    + "\u2022 Theme and app colour are now together at the top of the Style tab. Black replaces AMOLED.\n\n"
+                    + "\u2022 Style is simpler: themes, look, shape, size and see-through. More style options folds the rest away.\n\n"
+                    + "\u2022 New light mode: soft grey background, white cards, deeper blue.\n\n"
+                    + "\u2022 Desk mode: always pure black, and the clock drift always stays on screen, even after rotating.\n\n"
+                    + "\u2022 Update now: one tap opens the newest app file in your browser. Tap the downloaded file to install.\n\n"
+                    + "\u2022 Friendlier names across Settings.",
             "\u2022 Settings is now a clean list of categories. Tap one to open its page.\n\n"
                     + "\u2022 New Reset to default. It asks first, and keeps your stats, streaks, stars and presets.\n\n"
                     + "\u2022 Share app file and Share download link are now two separate actions with their own icons.\n\n"
