@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.30'
+        versionName '1.31'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -1013,7 +1013,7 @@ public class FloatingService extends Service {
     private float gx, gy, gz;
     private long lastJerkAt;
     private long motionPausedAt;
-    private double motionThreshold = 1.5;
+    private double motionThreshold = 3.0;
     private boolean haveAcc;
     private boolean sensing;
     private SensorManager sensorManager;
@@ -1766,7 +1766,8 @@ public class FloatingService extends Service {
 
     private void refreshMotionThreshold() {
         int lvl = Prefs.getInt(prefs, Prefs.MOTION_SENS);
-        motionThreshold = lvl == 0 ? 3.0 : (lvl == 2 ? 0.9 : 1.5);
+        // 0 = large movement needed, 1 = medium, 2 = small
+        motionThreshold = lvl == 0 ? 4.5 : (lvl == 2 ? 1.5 : 3.0);
     }
 
     /**
@@ -2453,6 +2454,7 @@ public class MainActivity extends Activity {
     private static final String[] COLOR_KEYS = {Prefs.BG, Prefs.BG2, Prefs.FG, Prefs.ACCENT};
 
     private static int lastTab = 0;
+    private static final String[] TAB_NAMES = {"Home", "Timer", "Style", "Stats"};
 
     private SharedPreferences p;
     private Ui ui;
@@ -2463,15 +2465,16 @@ public class MainActivity extends Activity {
     private FrameLayout pageHost;
     private LinearLayout timerBox;
     private LinearLayout styleBox;
-    private final View[] pages = new View[3];
+    private final View[] pages = new View[4];
     private LinearLayout startBar;
     private ImageView startIcon;
     private ImageView soundBtn;
     private ImageView vibBtn;
     private TextView startText;
-    private final View[] navPill = new View[3];
-    private final ImageView[] navIcon = new ImageView[3];
-    private final TextView[] navLabel = new TextView[3];
+    private final View[] navPill = new View[4];
+    private final ImageView[] navIcon = new ImageView[4];
+    private final TextView[] navLabel = new TextView[4];
+    private int builtColor;
     private BubbleView previewT;
     private BubbleView previewS;
     private int tab;
@@ -2482,6 +2485,7 @@ public class MainActivity extends Activity {
         @Override
         public void run() {
             updateStartBtn();
+            updateHomeStart();
             if (Prefs.getInt(p, Prefs.MODE) == Prefs.MODE_CLOCK) refreshPreview();
             handler.postDelayed(this, 1000L);
         }
@@ -2491,7 +2495,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         p = Prefs.get(this);
-        tab = lastTab;
+        tab = b != null ? lastTab : 0;
         build();
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
@@ -2510,7 +2514,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (Ui.resolveTheme(this, p) != builtTheme) {
+        if (Ui.resolveTheme(this, p) != builtTheme || Prefs.getInt(p, Prefs.APP_COLOR) != builtColor) {
             recreate();
             return;
         }
@@ -2518,7 +2522,8 @@ public class MainActivity extends Activity {
         updateResume();
         publishShortcuts();
         WatchuWidget.refresh(this);
-        if (tab == 2) fillStats();
+        if (tab == 3) fillStats();
+        if (tab == 0) fillHome();
         handler.removeCallbacks(poll);
         handler.post(poll);
     }
@@ -2554,6 +2559,7 @@ public class MainActivity extends Activity {
     private void build() {
         ui = new Ui(this, p);
         builtTheme = ui.themeId;
+        builtColor = Prefs.getInt(p, Prefs.APP_COLOR);
 
         Window w = getWindow();
         w.setStatusBarColor(ui.surface);
@@ -2578,11 +2584,15 @@ public class MainActivity extends Activity {
         top.setPadding(dp(16), compact ? dp(2) : dp(6), dp(8), compact ? dp(2) : dp(6));
         topLeft = ui.horizontal();
         top.addView(topLeft, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        ImageView deskTop = ui.icon(R.drawable.ic_desk, 24, ui.variant);
-        deskTop.setPadding(dp(8), dp(8), dp(8), dp(8));
+        LinearLayout deskTop = ui.horizontal();
+        deskTop.setGravity(Gravity.CENTER_VERTICAL);
+        deskTop.setBackground(ui.outlined(0x00000000, ui.outline, 18));
+        deskTop.setPadding(dp(10), 0, compact ? dp(10) : dp(14), 0);
+        deskTop.addView(ui.icon(R.drawable.ic_desk, 18, ui.variant), lp(dp(18), dp(18), 0, 0, compact ? 0 : 6, 0));
+        if (!compact) deskTop.addView(ui.medium("Desk", 14, ui.onSurface));
         deskTop.setContentDescription("Desk mode");
         deskTop.setOnClickListener(v -> openDesk());
-        top.addView(deskTop, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        top.addView(deskTop, lp(WRAP, dp(36), 0, 0, 4, 0));
         ImageView gear = ui.icon(R.drawable.ic_gear, 24, ui.variant);
         gear.setPadding(dp(8), dp(8), dp(8), dp(8));
         gear.setContentDescription("Settings");
@@ -2593,11 +2603,12 @@ public class MainActivity extends Activity {
         // pages
         pageHost = new FrameLayout(this);
         column.addView(pageHost, new LinearLayout.LayoutParams(MATCH, 0, 1f));
-        pages[0] = buildTimerPage();
-        pages[1] = buildStylePage();
-        pages[2] = buildStatsPage();
+        pages[0] = buildHomePage();
+        pages[1] = buildTimerPage();
+        pages[2] = buildStylePage();
+        pages[3] = buildStatsPage();
         for (int i = 0; i < pages.length; i++) {
-            if (wide && i == 1) {
+            if (wide && i == 2) {
                 // the Style page stays one comfortable column in the middle
                 pageHost.addView(pages[i], new FrameLayout.LayoutParams(dp(640), MATCH, Gravity.CENTER_HORIZONTAL));
             } else {
@@ -2630,9 +2641,9 @@ public class MainActivity extends Activity {
         // navigation bar
         LinearLayout nav = ui.horizontal();
         nav.setBackgroundColor(ui.container);
-        int[] icons = {R.drawable.ic_nav_timer, R.drawable.ic_nav_style, R.drawable.ic_nav_stats};
-        String[] names = {"Timer", "Style", "Stats"};
-        for (int i = 0; i < 3; i++) {
+        int[] icons = {R.drawable.ic_nav_home, R.drawable.ic_nav_timer, R.drawable.ic_nav_style, R.drawable.ic_nav_stats};
+        String[] names = TAB_NAMES;
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             LinearLayout item = ui.vertical();
             item.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -2684,7 +2695,7 @@ public class MainActivity extends Activity {
     private void showTab(int t) {
         tab = t;
         lastTab = t;
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 4; i++) {
             pages[i].setVisibility(i == t ? View.VISIBLE : View.GONE);
             boolean on = i == t;
             navPill[i].setBackground(on ? ui.rounded(ui.secC, 16) : null);
@@ -2692,8 +2703,9 @@ public class MainActivity extends Activity {
             navLabel[i].setTextColor(on ? ui.onSurface : ui.variant);
         }
         View sw = startBar.getParent() instanceof View ? (View) startBar.getParent() : null;
-        if (sw != null) sw.setVisibility(t == 2 ? View.GONE : View.VISIBLE);
-        if (t == 2) fillStats();
+        if (sw != null) sw.setVisibility((t == 1 || t == 2) ? View.VISIBLE : View.GONE);
+        if (t == 3) fillStats();
+        if (t == 0) fillHome();
         topLeft.removeAllViews();
         if (t == 0) {
             ImageView logo = new ImageView(this);
@@ -2709,7 +2721,7 @@ public class MainActivity extends Activity {
             wmU.setImageTintList(ColorStateList.valueOf(ui.primary));
             topLeft.addView(wmU, lp(WRAP, WRAP, 0, 0, 0, 0));
         } else {
-            topLeft.addView(ui.medium(t == 1 ? "Style" : "Stats", 22, ui.onSurface));
+            topLeft.addView(ui.medium(TAB_NAMES[t], 22, ui.onSurface));
         }
     }
 
@@ -2761,6 +2773,349 @@ public class MainActivity extends Activity {
         row.addView(ui.text(label, 14, ui.variant), new LinearLayout.LayoutParams(dp(64), WRAP));
         row.addView(control, new LinearLayout.LayoutParams(0, dp(40), 1f));
         return row;
+    }
+
+    // ------------------------------------------------------------ home tab
+
+    private LinearLayout homeBox;
+    private LinearLayout homeBox2;
+    private LinearLayout homeStart;
+    private TextView homeStartTitle;
+    private TextView homeStartSub;
+    private ImageView homeStartIcon;
+
+    private View buildHomePage() {
+        homeBox = ui.vertical();
+        homeBox.setPadding(dp(16), dp(4), dp(16), dp(16));
+        if (wide()) {
+            // left: greeting, today and quote; right: start, presets and the week
+            homeBox2 = ui.vertical();
+            homeBox2.setPadding(dp(16), dp(4), dp(16), dp(16));
+            LinearLayout both = ui.horizontal();
+            ScrollView left = new ScrollView(this);
+            left.addView(homeBox, new FrameLayout.LayoutParams(MATCH, WRAP));
+            ScrollView right = new ScrollView(this);
+            right.addView(homeBox2, new FrameLayout.LayoutParams(MATCH, WRAP));
+            both.addView(left, new LinearLayout.LayoutParams(0, MATCH, 1f));
+            both.addView(right, new LinearLayout.LayoutParams(0, MATCH, 1f));
+            fillHome();
+            return both;
+        }
+        homeBox2 = null;
+        ScrollView sv = new ScrollView(this);
+        sv.addView(homeBox, new FrameLayout.LayoutParams(MATCH, WRAP));
+        fillHome();
+        return sv;
+    }
+
+    /** Adds to the Home page; column 1 is the right-hand column on wide screens. */
+    private void addHome(View v, LinearLayout.LayoutParams l, int column) {
+        ((column == 1 && homeBox2 != null) ? homeBox2 : homeBox).addView(v, l);
+    }
+
+    /** In light mode the status colours are darkened so text on white stays readable. */
+    private int deepen(int c) {
+        if (ui.dark) return c;
+        return Color.rgb((int) (Color.red(c) * 0.62f), (int) (Color.green(c) * 0.62f), (int) (Color.blue(c) * 0.62f));
+    }
+
+    private GradientDrawable oval(int color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(color);
+        return g;
+    }
+
+    private TextView sectionLabel(String s) {
+        TextView v = ui.medium(s, 12, ui.variant);
+        v.setLetterSpacing(0.06f);
+        return v;
+    }
+
+    private TextView pill(String text, int color) {
+        TextView t = ui.medium(text, 13, color);
+        t.setBackground(ui.rounded(ui.high, 16));
+        t.setPadding(dp(12), dp(6), dp(12), dp(6));
+        return t;
+    }
+
+    private String minText(int sec) {
+        int mins = (sec + 59) / 60;
+        int h = mins / 60;
+        int r = mins % 60;
+        if (h == 0) return mins + " min";
+        return r == 0 ? h + " h" : h + " h " + r + " min";
+    }
+
+    private LinearLayout.LayoutParams cell(boolean last) {
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        if (!last) l.rightMargin = dp(8);
+        return l;
+    }
+
+    private void fillHome() {
+        if (homeBox == null) return;
+        homeBox.removeAllViews();
+        if (homeBox2 != null) homeBox2.removeAllViews();
+        Stats.evaluate(p);
+        final java.util.TreeMap<Integer, Integer> m = Stats.load(p);
+        final int goalSec = Prefs.getInt(p, Prefs.GOAL_MIN) * 60;
+        final int today = Stats.secs(m, Stats.cal(0));
+        final int streak = Stats.streak(p, m);
+        Calendar now = Calendar.getInstance();
+        String name = p.getString(Prefs.USER_NAME, "");
+
+        // greeting
+        addHome(ui.medium(Greeting.line(name, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.DAY_OF_WEEK),
+                now.get(Calendar.DAY_OF_YEAR), today, goalSec, streak), 24, ui.onSurface),
+                lp(MATCH, WRAP, 2, 6, 2, 0), 0);
+        addHome(ui.text(new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now.getTime()), 14,
+                ui.variant), lp(MATCH, WRAP, 2, 2, 2, 14), 0);
+        if (Prefs.getInt(p, Prefs.NAME_ASKED) == 0) addHome(nameCard(), lp(MATCH, WRAP, 0, 0, 0, 12), 0);
+
+        // today
+        LinearLayout tc = ui.vertical();
+        tc.setBackground(ui.outlined(ui.container, ui.line, 20));
+        tc.setPadding(dp(16), dp(16), dp(16), dp(14));
+        LinearLayout row = ui.horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        RingView ring = new RingView(this);
+        ring.frac = goalSec > 0 ? today / (float) goalSec : 0f;
+        ring.big = Stats.dur(today);
+        ring.small = "of " + Stats.dur(goalSec);
+        ring.trackColor = ui.line;
+        ring.arcColor = Charts.status(today, goalSec);
+        ring.textColor = ui.onSurface;
+        ring.subColor = ui.variant;
+        row.addView(ring, lp(dp(104), dp(104), 0, 0, 16, 0));
+        LinearLayout msgBox = ui.vertical();
+        int sc = deepen(Charts.status(today, goalSec));
+        if (goalSec > 0 && today >= goalSec) {
+            TextView done = ui.medium("Goal reached today.", 16, sc);
+            msgBox.addView(done);
+            msgBox.addView(ui.text("Nice work.", 15, ui.onSurface), lp(MATCH, WRAP, 0, 2, 0, 0));
+        } else {
+            int pct = goalSec > 0 ? Math.min(100, Math.round(today * 100f / goalSec)) : 0;
+            String lead = "You are ";
+            String pc = pct + "%";
+            android.text.SpannableStringBuilder sb =
+                    new android.text.SpannableStringBuilder(lead + pc + " of the way to today's goal.");
+            sb.setSpan(new android.text.style.ForegroundColorSpan(sc), lead.length(), lead.length() + pc.length(),
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), lead.length(), lead.length() + pc.length(),
+                    android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE);
+            TextView msg = ui.text("", 15, ui.onSurface);
+            msg.setText(sb);
+            msgBox.addView(msg);
+            msgBox.addView(ui.text(minText(Math.max(0, goalSec - today)) + " to go.", 15, ui.onSurface),
+                    lp(MATCH, WRAP, 0, 4, 0, 0));
+        }
+        row.addView(msgBox, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        tc.addView(row);
+        FlowLayout chips = new FlowLayout(this, dp(8));
+        if (streak > 0) chips.addView(pill(streak + "-day streak", deepen(Charts.GREEN)));
+        int bestK = -1;
+        int bestS = 0;
+        for (java.util.Map.Entry<Integer, Integer> e : m.entrySet()) {
+            if (e.getValue() > bestS) {
+                bestS = e.getValue();
+                bestK = e.getKey();
+            }
+        }
+        if (bestK >= 0 && bestS >= 60) {
+            String dn = new SimpleDateFormat("EEE", Locale.getDefault()).format(Stats.fromKey(bestK).getTime());
+            chips.addView(pill("Best day: " + dn + " " + Stats.durShort(bestS), ui.onSurface));
+        }
+        if (chips.getChildCount() > 0) tc.addView(chips, lp(MATCH, WRAP, 0, 12, 0, 0));
+        addHome(tc, lp(MATCH, WRAP, 0, 0, 0, 12), 0);
+
+        // quote of the day
+        LinearLayout qc = ui.horizontal();
+        qc.setBackground(ui.outlined(ui.container, ui.line, 16));
+        View bar = new View(this);
+        bar.setBackground(ui.rounded(ui.primary, 2));
+        qc.addView(bar, lp(dp(4), MATCH, 12, 12, 0, 12));
+        LinearLayout qt = ui.vertical();
+        qt.addView(sectionLabel("A LITTLE REMINDER"));
+        qt.addView(ui.text(Quotes.today(), 15, ui.onSurface), lp(MATCH, WRAP, 0, 4, 0, 0));
+        LinearLayout.LayoutParams qlp = lp(0, WRAP, 12, 12, 14, 12);
+        qlp.weight = 1f;
+        qc.addView(qt, qlp);
+        addHome(qc, lp(MATCH, WRAP, 0, 0, 0, 16), 0);
+
+        // start
+        homeStart = ui.horizontal();
+        homeStart.setGravity(Gravity.CENTER_VERTICAL);
+        homeStart.setPadding(dp(20), dp(16), dp(16), dp(16));
+        LinearLayout st = ui.vertical();
+        homeStartTitle = ui.medium("", 20, ui.onPrimary);
+        homeStartSub = ui.text("", 13, ui.onPrimary);
+        st.addView(homeStartTitle);
+        st.addView(homeStartSub, lp(MATCH, WRAP, 0, 2, 0, 0));
+        homeStart.addView(st, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        homeStartIcon = new ImageView(this);
+        homeStartIcon.setPadding(dp(13), dp(13), dp(13), dp(13));
+        homeStart.addView(homeStartIcon, lp(dp(50), dp(50), 12, 0, 0, 0));
+        homeStart.setOnClickListener(v -> onStartStop());
+        updateHomeStart();
+        addHome(homeStart, lp(MATCH, WRAP, 0, 4, 0, 16), 1);
+
+        // presets: your own (up to 3), or quick times until you save one
+        addHome(sectionLabel("PRESETS"), lp(MATCH, WRAP, 4, 0, 0, 6), 1);
+        List<Presets.Preset> mine = Presets.saved(p);
+        LinearLayout prow = ui.horizontal();
+        if (!mine.isEmpty()) {
+            int n = Math.min(3, mine.size());
+            for (int i = 0; i < n; i++) {
+                final Presets.Preset x = mine.get(i);
+                prow.addView(homeCard(x.name, presetSub(x), Presets.matches(p, x), v -> {
+                    Presets.apply(p, x);
+                    fillTimer();
+                    changed(N_CONFIG);
+                    fillHome();
+                }), cell(i == n - 1));
+            }
+        } else {
+            int[] mins = {5, 15, 25, 45};
+            for (int i = 0; i < mins.length; i++) {
+                final int mm = mins[i];
+                boolean sel = Prefs.getInt(p, Prefs.MODE) == Prefs.MODE_COUNTDOWN
+                        && Prefs.getInt(p, Prefs.CD_MIN) == mm && Prefs.getInt(p, Prefs.CD_SEC) == 0;
+                prow.addView(homeCard(mm + " min", "Timer", sel, v -> {
+                    p.edit().putInt(Prefs.MODE, Prefs.MODE_COUNTDOWN).putInt(Prefs.CD_MIN, mm)
+                            .putInt(Prefs.CD_SEC, 0).apply();
+                    fillTimer();
+                    changed(N_CONFIG);
+                    fillHome();
+                }), cell(i == mins.length - 1));
+            }
+        }
+        addHome(prow, lp(MATCH, WRAP, 0, 0, 0, 4), 1);
+        if (mine.isEmpty()) {
+            addHome(ui.text("Save your own on the Timer tab.", 12, ui.variant), lp(MATCH, WRAP, 4, 2, 0, 0), 1);
+        }
+
+        // last 7 days
+        LinearLayout wh = ui.horizontal();
+        wh.setGravity(Gravity.CENTER_VERTICAL);
+        wh.addView(sectionLabel("LAST 7 DAYS"), new LinearLayout.LayoutParams(0, WRAP, 1f));
+        TextView vs = ui.medium("View stats →", 14, ui.primary);
+        vs.setPadding(dp(8), dp(6), dp(4), dp(6));
+        vs.setOnClickListener(v -> {
+            statsTab = 1;
+            showTab(3);
+        });
+        wh.addView(vs);
+        addHome(wh, lp(MATCH, WRAP, 4, 16, 0, 2), 1);
+        BarsView bars = new BarsView(this);
+        bars.secs = Stats.lastDays(m, 7);
+        bars.goals = Stats.goalsLast(p, 7);
+        bars.labels = Stats.dayLabels(7, 1);
+        bars.textColor = ui.variant;
+        bars.textStrong = ui.onSurface;
+        bars.lineColor = ui.line;
+        addHome(bars, lp(MATCH, dp(150), 0, 0, 0, 8), 1);
+    }
+
+    private String presetSub(Presets.Preset x) {
+        if (x.mode == Prefs.MODE_POMODORO) return "Pomodoro " + x.work + "m";
+        if (x.mode == Prefs.MODE_COUNTDOWN) {
+            return x.cdSec == 0 ? x.cdMin + " min" : String.format(Locale.US, "%d:%02d", x.cdMin, x.cdSec);
+        }
+        if (x.mode == Prefs.MODE_STOPWATCH) return "Stopwatch";
+        return "Clock";
+    }
+
+    private View homeCard(String title, String sub, boolean sel, View.OnClickListener l) {
+        LinearLayout c = ui.vertical();
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(dp(6), dp(12), dp(6), dp(12));
+        c.setBackground(sel ? ui.outlined(ui.secC, ui.primary, 16) : ui.outlined(ui.container, ui.line, 16));
+        TextView a = ui.medium(title, 15, sel ? ui.onSecC : ui.onSurface);
+        a.setSingleLine(true);
+        a.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        a.setGravity(Gravity.CENTER);
+        c.addView(a, new LinearLayout.LayoutParams(MATCH, WRAP));
+        TextView b = ui.text(sub, 13, ui.variant);
+        b.setSingleLine(true);
+        b.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        b.setGravity(Gravity.CENTER);
+        c.addView(b, new LinearLayout.LayoutParams(MATCH, WRAP));
+        c.setOnClickListener(l);
+        return c;
+    }
+
+    /** Shown once, on the Home page, until it is answered or skipped. */
+    private View nameCard() {
+        LinearLayout c = ui.vertical();
+        c.setBackground(ui.outlined(ui.container, ui.line, 20));
+        c.setPadding(dp(16), dp(14), dp(16), dp(14));
+        c.addView(ui.medium("What should I call you?", 16, ui.onSurface));
+        c.addView(ui.text("Only used for your greeting. It stays on this phone.", 13, ui.variant),
+                lp(MATCH, WRAP, 0, 2, 0, 8));
+        final EditText et = new EditText(this);
+        et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        et.setSingleLine(true);
+        et.setHint("Your name");
+        et.setTextColor(ui.onSurface);
+        et.setHintTextColor(ui.variant);
+        et.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(20)});
+        c.addView(et, lp(MATCH, WRAP, 0, 0, 0, 8));
+        LinearLayout btns = ui.horizontal();
+        btns.setGravity(Gravity.END);
+        TextView skip = ui.chip("Skip", false, false);
+        skip.setOnClickListener(v -> {
+            p.edit().putInt(Prefs.NAME_ASKED, 1).apply();
+            fillHome();
+        });
+        TextView save = ui.chip("Save", true, false);
+        save.setOnClickListener(v -> {
+            String n = et.getText().toString().trim();
+            SharedPreferences.Editor ed = p.edit().putInt(Prefs.NAME_ASKED, 1);
+            if (!n.isEmpty()) ed.putString(Prefs.USER_NAME, n);
+            ed.apply();
+            fillHome();
+        });
+        btns.addView(skip, lp(dp(76), dp(40), 0, 0, 8, 0));
+        btns.addView(save, lp(dp(76), dp(40), 0, 0, 0, 0));
+        c.addView(btns);
+        return c;
+    }
+
+    private String startTitle() {
+        int m = Prefs.getInt(p, Prefs.MODE);
+        if (m == Prefs.MODE_COUNTDOWN) {
+            return "Start " + String.format(Locale.US, "%02d:%02d", Prefs.getInt(p, Prefs.CD_MIN),
+                    Prefs.getInt(p, Prefs.CD_SEC)) + " timer";
+        }
+        if (m == Prefs.MODE_POMODORO) {
+            return "Start " + String.format(Locale.US, "%02d:00", Prefs.getInt(p, Prefs.POMO_WORK)) + " focus";
+        }
+        if (m == Prefs.MODE_STOPWATCH) return "Start stopwatch";
+        return "Start clock";
+    }
+
+    private void updateHomeStart() {
+        if (homeStart == null || homeStartTitle == null) return;
+        if (FloatingService.active) {
+            homeStartTitle.setText("Timer is running");
+            homeStartTitle.setTextColor(ui.onSurface);
+            homeStartSub.setText("Tap to stop");
+            homeStartSub.setTextColor(ui.variant);
+            homeStart.setBackground(ui.rounded(ui.high, 20));
+            homeStartIcon.setImageResource(R.drawable.ic_stop);
+            homeStartIcon.setImageTintList(ColorStateList.valueOf(ui.onSurface));
+            homeStartIcon.setBackground(oval(ui.container));
+        } else {
+            homeStartTitle.setText(startTitle());
+            homeStartTitle.setTextColor(ui.onPrimary);
+            homeStartSub.setText("Last used. Tap to begin");
+            homeStartSub.setTextColor(Charts.alpha(ui.onPrimary, 210));
+            homeStart.setBackground(ui.rounded(ui.primary, 20));
+            homeStartIcon.setImageResource(R.drawable.ic_play);
+            homeStartIcon.setImageTintList(ColorStateList.valueOf(ui.primary));
+            homeStartIcon.setBackground(oval(ui.onPrimary));
+        }
     }
 
     // ------------------------------------------------------------ timer tab
@@ -3247,65 +3602,10 @@ public class MainActivity extends Activity {
     private void fillStyle() {
         styleBox.removeAllViews();
 
-        // app section
-        styleBox.addView(ui.section("App"), lp(MATCH, WRAP, 0, 4, 0, 2));
-        styleBox.addView(ui.text("How this app looks. Auto follows your phone.", 13, ui.variant),
-                lp(MATCH, WRAP, 0, 0, 0, 10));
-        styleBox.addView(labelled("Theme", ui.segmented(new String[]{"Auto", "Light", "Dark", "Black"},
-                Prefs.getInt(p, Prefs.THEME), v -> {
-                    p.edit().putInt(Prefs.THEME, v).apply();
-                    changed(N_STYLE);
-                    recreate();
-                })), lp(MATCH, WRAP, 0, 0, 0, 12));
-        styleBox.addView(ui.medium("App colour", 14, ui.variant), lp(MATCH, WRAP, 0, 0, 0, 6));
-        LinearLayout appRow = ui.horizontal();
         final int curApp = Math.max(0, Math.min(Ui.APP_COLORS.length - 1, Prefs.getInt(p, Prefs.APP_COLOR)));
-        for (int i = 0; i < Ui.APP_COLORS.length; i++) {
-            final int idx = i;
-            LinearLayout cell = ui.vertical();
-            cell.setGravity(Gravity.CENTER_HORIZONTAL);
-            View dot = new View(this);
-            GradientDrawable g = new GradientDrawable();
-            g.setShape(GradientDrawable.OVAL);
-            g.setColor(Ui.APP_COLORS[i]);
-            g.setStroke(dp(idx == curApp ? 3 : 1), idx == curApp ? ui.onSurface : ui.outline);
-            dot.setBackground(g);
-            cell.addView(dot, new LinearLayout.LayoutParams(dp(34), dp(34)));
-            cell.addView(ui.text(Ui.APP_COLOR_NAMES[i], 11, idx == curApp ? ui.onSurface : ui.variant),
-                    lp(WRAP, WRAP, 0, 4, 0, 0));
-            cell.setOnClickListener(v -> {
-                SharedPreferences.Editor ed = p.edit().putInt(Prefs.APP_COLOR, idx);
-                if (Prefs.getInt(p, Prefs.BUBBLE_MATCH) == 1) ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[idx]);
-                ed.apply();
-                changed(N_STYLE);
-                recreate();
-            });
-            appRow.addView(cell, new LinearLayout.LayoutParams(0, WRAP, 1f));
-        }
-        styleBox.addView(appRow, lp(MATCH, WRAP, 0, 0, 0, 6));
-        styleBox.addView(ui.switchRow("Same colour as app", "The bubble ring follows the app colour.",
-                Prefs.getInt(p, Prefs.BUBBLE_MATCH) == 1, (b, on) -> {
-                    SharedPreferences.Editor ed = p.edit().putInt(Prefs.BUBBLE_MATCH, on ? 1 : 0);
-                    if (on) ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[curApp]);
-                    ed.apply();
-                    changed(N_STYLE);
-                }), lp(MATCH, WRAP, 0, 0, 0, 8));
-        TextView resetApp = ui.chip("Reset app look", false, true);
-        resetApp.setOnClickListener(v -> {
-            p.edit().putInt(Prefs.APP_COLOR, Prefs.defaultFor(Prefs.APP_COLOR))
-                    .putInt(Prefs.THEME, Prefs.THEME_AUTO)
-                    .putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[0]).apply();
-            changed(N_STYLE);
-            Toast.makeText(this, "App look reset", Toast.LENGTH_SHORT).show();
-            recreate();
-        });
-        styleBox.addView(resetApp, lp(WRAP, WRAP, 0, 0, 0, 16));
-        View divider = new View(this);
-        divider.setBackgroundColor(ui.line);
-        styleBox.addView(divider, lp(MATCH, dp(1), 0, 0, 0, 16));
 
         // bubble section
-        styleBox.addView(ui.section("Bubble"), lp(MATCH, WRAP, 0, 0, 0, 2));
+        styleBox.addView(ui.section("Bubble"), lp(MATCH, WRAP, 0, 4, 0, 2));
         styleBox.addView(ui.text("How the floating timer looks. The preview above changes as you do.", 13,
                 ui.variant), lp(MATCH, WRAP, 0, 0, 0, 10));
 
@@ -3740,7 +4040,7 @@ public class MainActivity extends Activity {
             statsTab = t;
             fillStats();
         });
-        statsBox.addView(tabs, lp(MATCH, WRAP, 0, 4, 0, 12));
+        statsBox.addView(tabs, lp(MATCH, dp(48), 0, 4, 0, 12));
         if (statsTab == 0) {
             statsToday(m, goalMin, goal, today, streak, stars, run);
         } else if (statsTab == 1) {
@@ -4341,6 +4641,7 @@ public class MainActivity extends Activity {
         if (FloatingService.active) {
             sendToService(FloatingService.ACTION_STOP);
             handler.postDelayed(this::updateStartBtn, 300L);
+            handler.postDelayed(this::updateHomeStart, 300L);
             handler.postDelayed(this::updateResume, 900L);
             return;
         }
@@ -4480,6 +4781,11 @@ final class Prefs {
     static final int[] MOTION_WINDOW_SECS = {5, 15, 30, 60, 2};
     /** Order shown in Settings (2 s, 5 s, 15 s, 30 s, 1 min) as stored values. */
     static final int[] MOTION_WINDOW_ORDER = {4, 0, 1, 2, 3};
+
+    /** What the Home page calls you. A text value that stays on this phone. */
+    static final String USER_NAME = "user_name";
+    /** 1 once the "What should I call you?" card was answered or skipped. */
+    static final String NAME_ASKED = "name_asked";
 
     /** Saved presets, one per line: name|mode|cdMin|cdSec|work|short|long|rounds */
     static final String PRESETS = "presets_saved";
@@ -4741,6 +5047,7 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.Icon;
 import android.net.Uri;
 import android.os.Build;
@@ -4769,12 +5076,25 @@ public class SettingsActivity extends Activity {
     static final String EXTRA_PAGE = "page";
     static final String RELEASES_URL = "https://github.com/Fury5645/floaty/releases/latest";
     private String page = "";
+    private int builtLook;
+
+    /** Changes when the theme or app colour changes, so older pages behind this one redraw. */
+    private int look() {
+        return Ui.resolveTheme(this, p) * 10 + Prefs.getInt(p, Prefs.APP_COLOR);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (look() != builtLook) recreate();
+    }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         p = Prefs.get(this);
         ui = new Ui(this, p);
+        builtLook = look();
         ui.styleWindow(this);
         String pg = getIntent().getStringExtra(EXTRA_PAGE);
         page = pg == null ? "" : pg;
@@ -4802,6 +5122,7 @@ public class SettingsActivity extends Activity {
         column.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
         switch (page) {
+            case "theme": pageTheme(box); break;
             case "timer": pageTimer(box); break;
             case "bubble": pageBubble(box); break;
             case "stats": pageStats(box); break;
@@ -4818,6 +5139,7 @@ public class SettingsActivity extends Activity {
 
     private String pageTitle() {
         switch (page) {
+            case "theme": return "Theme and colour";
             case "timer": return "Timer";
             case "bubble": return "Floating bubble";
             case "stats": return "Statistics";
@@ -4847,8 +5169,14 @@ public class SettingsActivity extends Activity {
 
     private void pageHub(LinearLayout box) {
         LinearLayout c;
-        head(box, "Personalise", "Theme and colours are in the Style tab.", 12);
+        head(box, "Personalise", "Make Watchu yours.", 12);
         c = card(box);
+        addRow(c, linkRow(R.drawable.ic_nav_style, "Theme and colour", "Light, dark and the app colour", true,
+                v -> open("theme")));
+        String nm = p.getString(Prefs.USER_NAME, "");
+        addRow(c, linkRow(R.drawable.ic_edit, "Your name",
+                nm.isEmpty() ? "Not set. Used in your greeting on Home." : nm + ". Used in your greeting on Home.",
+                false, v -> askName()));
         addRow(c, linkRow(R.drawable.ic_nav_timer, "Timer", "Pomodoro, sound and seconds", true, v -> open("timer")));
         addRow(c, linkRow(R.drawable.ic_shape_circle, "Floating bubble", "Lock, edge and hiding", true, v -> open("bubble")));
         addRow(c, linkRow(R.drawable.ic_nav_stats, "Statistics", "Your daily goal", true, v -> open("stats")));
@@ -4875,6 +5203,62 @@ public class SettingsActivity extends Activity {
                 v -> open("share")));
         addRow(c, linkRow(R.drawable.ic_shield, "Privacy", "What the app can and cannot do", true, v -> open("privacy")));
         addRow(c, linkRow(R.drawable.ic_info, "About", "Version, updates and feedback", true, v -> open("about")));
+    }
+    private void pageTheme(LinearLayout box) {
+        head(box, "Theme", "Auto follows your phone's light or dark setting.", 12);
+        LinearLayout c = card(box);
+        c.addView(ui.segmented(new String[]{"Auto", "Light", "Dark", "Black"}, Prefs.getInt(p, Prefs.THEME),
+                v -> {
+                    p.edit().putInt(Prefs.THEME, v).apply();
+                    refreshService();
+                    recreate();
+                }), ui.lp(MATCH, ui.dp(44), 0, 10, 0, 12));
+        head(box, "App colour", "The colour of buttons and highlights.", 22);
+        c = card(box);
+        LinearLayout appRow = ui.horizontal();
+        final int curApp = Math.max(0, Math.min(Ui.APP_COLORS.length - 1, Prefs.getInt(p, Prefs.APP_COLOR)));
+        for (int i = 0; i < Ui.APP_COLORS.length; i++) {
+            final int idx = i;
+            LinearLayout cell = ui.vertical();
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            View dot = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(Ui.APP_COLORS[i]);
+            g.setStroke(ui.dp(idx == curApp ? 3 : 1), idx == curApp ? ui.onSurface : ui.outline);
+            dot.setBackground(g);
+            cell.addView(dot, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
+            cell.addView(ui.text(Ui.APP_COLOR_NAMES[i], 11, idx == curApp ? ui.onSurface : ui.variant),
+                    ui.lp(WRAP, WRAP, 0, 4, 0, 0));
+            cell.setOnClickListener(v -> {
+                SharedPreferences.Editor ed = p.edit().putInt(Prefs.APP_COLOR, idx);
+                if (Prefs.getInt(p, Prefs.BUBBLE_MATCH) == 1) ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[idx]);
+                ed.apply();
+                refreshService();
+                recreate();
+            });
+            appRow.addView(cell, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        }
+        c.addView(appRow, ui.lp(MATCH, WRAP, 0, 12, 0, 10));
+        divider(c);
+        c.addView(ui.switchRow("Same colour as app", "The bubble ring follows the app colour.",
+                Prefs.getInt(p, Prefs.BUBBLE_MATCH) == 1, (b, on) -> {
+                    SharedPreferences.Editor ed = p.edit().putInt(Prefs.BUBBLE_MATCH, on ? 1 : 0);
+                    if (on) ed.putInt(Prefs.ACCENT, Ui.APP_COLORS[curApp]);
+                    ed.apply();
+                    refreshService();
+                }));
+        head(box, "Reset", null, 22);
+        c = card(box);
+        addRow(c, linkRow(R.drawable.ic_reset, "Reset app look", "Theme goes back to Auto and the colour to Ocean",
+                false, v -> {
+                    p.edit().putInt(Prefs.APP_COLOR, Prefs.defaultFor(Prefs.APP_COLOR))
+                            .putInt(Prefs.THEME, Prefs.THEME_AUTO)
+                            .putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[0]).apply();
+                    refreshService();
+                    Toast.makeText(this, "App look reset", Toast.LENGTH_SHORT).show();
+                    recreate();
+                }));
     }
     private void pageTimer(LinearLayout box) {
         head(box, "Pomodoro", "Focus and break rounds.", 12);
@@ -4932,8 +5316,10 @@ public class SettingsActivity extends Activity {
                         + "below the timer continues; otherwise it stays paused until you tap the bubble.",
                 Prefs.MOTION_PAUSE);
         divider(c);
-        c.addView(ui.text("How easily it notices movement", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
-        c.addView(ui.segmented(new String[]{"Not very", "Normal", "Very"}, Prefs.getInt(p, Prefs.MOTION_SENS),
+        c.addView(ui.text("Movement needed to pause", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 2));
+        c.addView(ui.text("How big a move has to be before the timer pauses. Large means only a big move pauses it.",
+                13, ui.variant), ui.lp(MATCH, WRAP, 0, 0, 0, 8));
+        c.addView(ui.segmented(new String[]{"Large", "Medium", "Small"}, Prefs.getInt(p, Prefs.MOTION_SENS),
                 v -> {
                     p.edit().putInt(Prefs.MOTION_SENS, v).apply();
                     refreshService();
@@ -5031,6 +5417,27 @@ public class SettingsActivity extends Activity {
         return new AlertDialog.Builder(this, ui.dark
                 ? android.R.style.Theme_DeviceDefault_Dialog_Alert
                 : android.R.style.Theme_DeviceDefault_Light_Dialog_Alert);
+    }
+
+    private void askName() {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        et.setSingleLine(true);
+        et.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(20)});
+        et.setText(p.getString(Prefs.USER_NAME, ""));
+        et.setSelectAllOnFocus(true);
+        FrameLayout b = new FrameLayout(this);
+        b.setPadding(ui.dp(20), ui.dp(8), ui.dp(20), 0);
+        b.addView(et, new FrameLayout.LayoutParams(MATCH, WRAP));
+        dialog().setTitle("What should I call you?").setView(b)
+                .setPositiveButton("Save", (d, w) -> {
+                    String n = et.getText().toString().trim();
+                    SharedPreferences.Editor ed = p.edit().putInt(Prefs.NAME_ASKED, 1);
+                    if (n.isEmpty()) ed.remove(Prefs.USER_NAME); else ed.putString(Prefs.USER_NAME, n);
+                    ed.apply();
+                    recreate();
+                })
+                .setNegativeButton("Cancel", null).show();
     }
 
     /** Watchu has no internet permission, so it only opens the official page. The browser does the rest. */
@@ -5813,6 +6220,23 @@ cat > 'app/src/main/res/drawable/ic_nav_stats.xml' <<'FLOATY_EOF'
     <path
         android:fillColor="#00000000"
         android:pathData="M5,21 V11 M12,21 V4 M19,21 v-7"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="2" />
+</vector>
+FLOATY_EOF
+mkdir -p 'app/src/main/res/drawable'
+cat > 'app/src/main/res/drawable/ic_nav_home.xml' <<'FLOATY_EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M4,11 L12,4 L20,11 V20 H14.5 V14.5 H9.5 V20 H4 Z"
         android:strokeColor="#FFFFFF"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
@@ -7018,6 +7442,76 @@ final class Quotes {
 }
 FLOATY_EOF
 mkdir -p 'app/src/main/java/com/floaty/timer'
+cat > 'app/src/main/java/com/floaty/timer/Greeting.java' <<'FLOATY_EOF'
+package com.floaty.timer;
+
+/** The line at the top of the Home page. It follows the time of day and how today is going. */
+final class Greeting {
+    private static final String SUN = "☀️";
+    private static final String WAVE = "👋";
+    private static final String MOON = "🌙";
+    private static final String PARTY = "🎉";
+    private static final String FLEX = "💪";
+    private static final String FIRE = "🔥";
+
+    private Greeting() {
+    }
+
+    /** Two lines for each part of the day; one is picked per day. {n} becomes ", Name" or nothing. */
+    private static final String[][] BY_HOUR = {
+            // 0-4
+            {"Up late{n}? Rest well, you've earned it " + MOON, "Burning the midnight oil{n}? Rest soon " + MOON},
+            // 5-7
+            {"Rise and shine{n} " + SUN + " Make today count", "Early start{n} " + SUN + " Make today count"},
+            // 8-11
+            {"Good morning{n}. Today is yours", "Fresh morning{n}. Let's make it count"},
+            // 12-15
+            {"Good afternoon{n}. Keep the momentum", "Afternoon{n}. You've got this " + FLEX},
+            // 16-20
+            {"Good evening{n} " + WAVE + " Finish strong", "Evening{n}. One more good session?"},
+            // 21-23
+            {"Still going{n}? " + MOON + " Small steps add up", "Night owl{n} " + MOON + " Make it count, then rest"}
+    };
+
+    private static int slot(int hour) {
+        if (hour < 5) return 0;
+        if (hour < 8) return 1;
+        if (hour < 12) return 2;
+        if (hour < 16) return 3;
+        if (hour < 21) return 4;
+        return 5;
+    }
+
+    /**
+     * @param name      what to call the person, or empty
+     * @param hour      0-23
+     * @param dayOfWeek Calendar.SUNDAY..SATURDAY
+     * @param dayOfYear 1-366
+     * @param todaySec  focus seconds today
+     * @param goalSec   daily goal in seconds
+     * @param streak    days in a row on goal
+     */
+    static String line(String name, int hour, int dayOfWeek, int dayOfYear, int todaySec, int goalSec, int streak) {
+        String t = pick(hour, dayOfWeek, dayOfYear, todaySec, goalSec, streak);
+        String n = name == null || name.trim().isEmpty() ? "" : ", " + name.trim();
+        return t.replace("{n}", n);
+    }
+
+    private static String pick(int hour, int dow, int doy, int todaySec, int goalSec, int streak) {
+        boolean daytime = hour >= 5 && hour < 21;
+        if (goalSec > 0 && todaySec >= goalSec) return "Goal done{n} " + PARTY + " Proud of you";
+        if (goalSec > 0 && todaySec * 10L >= goalSec * 8L) return "Almost there{n} " + FLEX + " Finish strong";
+        if (streak >= 3) return "Day " + streak + " streak{n} " + FIRE + " Keep it alive";
+        if (todaySec <= 0 && daytime && hour < 19) return "Fresh start{n}. One session is all it takes";
+        if (daytime && (dow == java.util.Calendar.SATURDAY || dow == java.util.Calendar.SUNDAY)) {
+            return (dow == java.util.Calendar.SUNDAY ? "Happy Sunday{n}. Make it count"
+                    : "Happy Saturday{n}. Make it count");
+        }
+        return BY_HOUR[slot(hour)][doy % 2];
+    }
+}
+FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
 cat > 'app/src/main/java/com/floaty/timer/BarsView.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
@@ -7963,15 +8457,20 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 30;
+    static final int VERSION = 31;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 New Home page, now the first tab: a greeting that changes with the time of day, today's progress, a quote, one tap Start, your presets and the last 7 days. Watchu asks once what to call you.\n\n"
+                    + "\u2022 The Desk mode button is now at the top of every page.\n\n"
+                    + "\u2022 Theme, app colour and Same colour as app moved to Settings, under Theme and colour. Style is just the bubble now.\n\n"
+                    + "\u2022 Motion pause is less sensitive. The setting is now Movement needed to pause: Large, Medium or Small.\n\n"
+                    + "\u2022 Stats: the Today, This week and This month strip is bigger and easier to tap.",
             "\u2022 Simpler: Show advanced options (in Settings, off by default) hides the extras. Everything keeps working.\n\n"
                     + "\u2022 Theme and app colour are now together at the top of the Style tab. Black replaces AMOLED.\n\n"
                     + "\u2022 Style is simpler: themes, look, shape, size and see-through. More style options folds the rest away.\n\n"
@@ -8068,7 +8567,8 @@ final class WhatsNew {
             + "half of it, red below half.\n\n"
             + "\u2022 Desk mode: open it from the icon at the top or the button at the bottom of the Timer "
             + "tab. Tap the clock to pause or resume, hold it to restart, tap the empty space for buttons.\n\n"
-            + "\u2022 Style has Reset buttons for the app colour and the bubble look.\n\n"
+            + "\u2022 Home is the first tab: greeting, today, quote and one tap Start. Change your name in Settings.\n\n"
+            + "\u2022 Theme and app colour are in Settings, under Theme and colour. Style has a Reset button for the bubble look.\n\n"
             + "\u2022 On the Stats tab, switch between Today, This week and This month. Share report card sends a picture of your week.";
 
     /** The news newer than version "seen", newest first. With more than one update, each gets a heading. */
