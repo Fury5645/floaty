@@ -164,6 +164,8 @@ class BubbleView extends View {
     int fg = 0xFFFFFFFF;
     int accent = 0xFF7C9CFF;
     int opacityPct = 95;
+    /** Digital rim: 0 off, 1 thin silver line, 2 metal. */
+    int rim = 0;
     int sizeDp = 110;
 
     /** Analog watch mode: 0 = off (digital), otherwise a Prefs.FACE_* value. */
@@ -226,6 +228,9 @@ class BubbleView extends View {
         dialLight = Prefs.getInt(p, Prefs.ADIAL) == 1;
         dialDigits = Prefs.getInt(p, Prefs.ADIGITS) == 1;
         dialSmooth = Prefs.getInt(p, Prefs.ASMOOTH) == 1;
+        dialBeat = Prefs.getInt(p, Prefs.ABEAT) == 1;
+        dialColor = Math.max(0, Math.min(DIAL_COLORS.length - 1, Prefs.getInt(p, Prefs.ACOLOR)));
+        rim = Prefs.getInt(p, Prefs.RIM);
         updateTypeface();
         requestLayout();
         invalidate();
@@ -436,7 +441,8 @@ class BubbleView extends View {
         int accentC = ringColor != 0 ? ringColor : accent;
         if (highlight) accentC = bg;
 
-        r.set(density, density, w - density, h - density);
+        float inset = rim == 0 ? density : 4f * density;
+        r.set(inset, inset, w - inset, h - inset);
         fill.setColor(withAlpha(body, a));
         boolean gradient = !highlight && bgMode != Prefs.BGMODE_SOLID;
         if (gradient) {
@@ -453,10 +459,31 @@ class BubbleView extends View {
             fill.setShader(new LinearGradient(0f, 0f, w, h,
                     withAlpha(g1, a), withAlpha(g2, a), Shader.TileMode.CLAMP));
         }
+        // A soft shadow under the bubble keeps it lifted off busy backgrounds.
+        fill.setShadowLayer(3f * density, 0f, 2f * density, 0x59000000);
         drawShape(c, r, fill, w, h);
+        fill.clearShadowLayer();
         fill.setShader(null);
         outline.setColor(withAlpha(ink, Math.min(a, 38)));
         drawShape(c, r, outline, w, h);
+        if (rim == 1) {
+            outline.setStrokeWidth(2f * density);
+            outline.setColor(0xCCC9D0DD);
+            drawShape(c, r, outline, w, h);
+        } else if (rim == 2) {
+            outline.setStrokeWidth(4f * density);
+            outline.setShader(new SweepGradient(w / 2f, h / 2f, new int[]{0xFFE9EDF5, 0xFF6B7588, 0xFFC9D0DD,
+                    0xFF59627A, 0xFFE9EDF5}, null));
+            drawShape(c, r, outline, w, h);
+            outline.setShader(null);
+        }
+        if (rim != 0) {
+            // A faint glass highlight across the top.
+            fill.setColor(0x14FFFFFF);
+            sq.set(r.left + w * 0.08f, r.top + h * 0.05f, r.right - w * 0.08f, r.centerY());
+            c.drawOval(sq, fill);
+        }
+        outline.setStrokeWidth(density);
         if (paused) {
             // A soft glow just inside the edge, with one quick pulse when the timer pauses.
             float pulse = reduced ? 0f : Math.max(0f, 1f - (SystemClock.uptimeMillis() - pauseStartAt) / 700f);
@@ -688,6 +715,11 @@ class BubbleView extends View {
     boolean dialLight = false;
     boolean dialDigits = false;
     boolean dialSmooth = false;
+    /** Automatic sweep: the seconds hand moves in 8 small steps a second, like a mechanical watch. */
+    boolean dialBeat = false;
+    /** Analog colour: 0 = the dial's own colour, otherwise an index into DIAL_COLORS. */
+    int dialColor = 0;
+    static final int[] DIAL_COLORS = {0, 0xFFE5362D, 0xFF2F6FEA, 0xFFF4B740, 0xFF3DDC97, 0xFFB69AFF, 0xFFFFFFFF};
     /** Scale of a countdown dial in minutes (timer, Pomodoro); the stopwatch always uses 60. */
     int scaleMin = 60;
 
@@ -708,6 +740,7 @@ class BubbleView extends View {
 
     /** kind: 0 clock, 1 countdown, 2 stopwatch, 3 Pomodoro. */
     private int dAccent(int kind) {
+        if (dialColor > 0) return DIAL_COLORS[dialColor];
         if (kind == 0) return dialLight ? 0xFFE5362D : 0xFF79B8FF;
         if (kind == 2) return dialLight ? 0xFFE5362D : 0xFFFF5B62;
         if (kind == 3) return dialLight ? 0xFFE5362D : 0xFFFF6475;
@@ -726,7 +759,7 @@ class BubbleView extends View {
         int ink = dialLight ? 0xFF1B2358 : 0xFFF0F3FA;
         int acc = dAccent(akind);
         if (ringColor != 0 && !clock && !stop) acc = ringColor;
-        int hA = paused ? 0xA0 : 0xFF;
+        int hA = paused ? 0x70 : 0xFF;
 
         String key = (int) w + "x" + (int) h + "|" + dialLight + "|" + akind + "|" + aface + "|" + compact + "|" + scaleMin;
         if (dialCache == null || !key.equals(dialKey)) {
@@ -738,9 +771,12 @@ class BubbleView extends View {
 
         // Seconds: ticks once a second unless smooth sweep is on.
         float secD = angSec;
-        if (!dialSmooth && clock) secD = (float) Math.floor(angSec / 6f) * 6f;
+        if (clock && !dialSmooth) {
+            // Tick: once a second. Automatic: 8 steps a second (0.75 degrees each).
+            secD = dialBeat ? (float) Math.floor(angSec / 0.75f) * 0.75f : (float) Math.floor(angSec / 6f) * 6f;
+        }
         float frac = clamp01(progress);
-        if (!dialSmooth && stop) frac = (float) Math.floor(frac * 60f) / 60f;
+        if (stop && !dialSmooth) frac = dialBeat ? (float) Math.floor(frac * 480f) / 480f : (float) Math.floor(frac * 60f) / 60f;
 
         if (clock) {
             int ik = withAlpha(ink, hA);
@@ -811,24 +847,24 @@ class BubbleView extends View {
                 dialText.setColor(withAlpha(acc, tA));
                 c.drawText(label, cx, cy + F * 0.52f, dialText);
             }
-            if (paused && pmIcon > 0.01f) drawPauseBars(c, cx, dy, F * 0.17f, F * 0.05f, F * 0.05f, pauseColor(acc), pmIcon);
+            if (paused && pmIcon > 0.01f) drawPauseBars(c, cx, dy, F * 0.22f, F * 0.065f, F * 0.06f, pauseColor(acc), pmIcon);
         } else if (paused && pmIcon > 0.01f) {
             // A small dark plate with the pause symbol fades over the centre; the hands stay readable around it.
-            float pr = F * 0.17f;
-            fill.setColor(withAlpha(dialLight ? 0xFF1B2358 : 0xFF0E1420, Math.round(230f * pmIcon)));
+            float pr = F * 0.22f;
+            fill.setColor(withAlpha(dialLight ? 0xFF1B2358 : 0xFF0E1420, Math.round(245f * pmIcon)));
             c.drawCircle(cx, cy, pr, fill);
             dialLine.setStyle(Paint.Style.STROKE);
             dialLine.setStrokeWidth(F * 0.012f);
             dialLine.setColor(withAlpha(pauseColor(acc), Math.round(180f * pmIcon)));
             c.drawCircle(cx, cy, pr - F * 0.01f, dialLine);
-            drawPauseBars(c, cx, cy, F * 0.17f, F * 0.05f, F * 0.05f, pauseColor(acc), pmIcon);
+            drawPauseBars(c, cx, cy, F * 0.24f, F * 0.07f, F * 0.07f, pauseColor(acc), pmIcon);
         }
 
         if (paused && !reduced) {
             // The thin outer ring breathes; the dial itself never fades.
             dialLine.setStyle(Paint.Style.STROKE);
-            dialLine.setStrokeWidth(density * 2.5f);
-            dialLine.setColor(withAlpha(pauseColor(acc), Math.round(110f * breatheNow())));
+            dialLine.setStrokeWidth(density * 3.5f);
+            dialLine.setColor(withAlpha(pauseColor(acc), Math.round(190f * breatheNow())));
             c.drawCircle(cx, cy, R + density * 2f, dialLine);
             postInvalidateDelayed(40L);
         }
@@ -1349,7 +1385,10 @@ public class FloatingService extends Service {
             refreshNotification();
             checkMotion();
             boolean animated = bubble != null && bubble.bgMode == Prefs.BGMODE_ANIM;
-            long delay = (timerRunning || mode == Prefs.MODE_CLOCK || alarming || animated) ? 200L : 500L;
+            boolean smoothDial = Prefs.getInt(prefs, Prefs.LOOK) == 1 && (Prefs.getInt(prefs, Prefs.ASMOOTH) == 1
+                    || Prefs.getInt(prefs, Prefs.ABEAT) == 1) && (mode == Prefs.MODE_CLOCK || (mode == Prefs.MODE_STOPWATCH && timerRunning));
+            long delay = smoothDial ? (Prefs.getInt(prefs, Prefs.ASMOOTH) == 1 ? 40L : 120L)
+                    : ((timerRunning || mode == Prefs.MODE_CLOCK || alarming || animated) ? 200L : 500L);
             handler.postDelayed(this, delay);
         }
     };
@@ -2596,7 +2635,7 @@ public class MainActivity extends Activity {
 
     private static final String[] THEME_NAMES = {
             "Midnight", "Snow", "Mint", "Sunset", "Aurora", "Ocean", "Candy",
-            "Neon", "Rose gold", "Forest", "Lava", "Rainbow", "Mono"
+            "Neon", "Rose gold", "Forest", "Lava", "Rainbow", "Mono", "Ivory", "Graphite", "Tomato"
     };
     /** Each theme: background, second background, text, accent, background style. */
     private static final int[][] THEMES = {
@@ -2612,7 +2651,10 @@ public class MainActivity extends Activity {
             {0xFF0F3D2E, 0xFF1F7A4C, 0xFFF0FFF4, 0xFFB8F2A0, Prefs.BGMODE_GRADIENT},
             {0xFF1A0505, 0xFF8E1B0E, 0xFFFFF3E0, 0xFFFFB703, Prefs.BGMODE_GRADIENT},
             {0xFF3A3F8F, 0xFF8F3A7A, 0xFFFFFFFF, 0xFFFFFFFF, Prefs.BGMODE_ANIM},
-            {0xFF000000, 0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF, Prefs.BGMODE_SOLID}
+            {0xFF000000, 0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF, Prefs.BGMODE_SOLID},
+            {0xFFFFFDF8, 0xFFEBE7DD, 0xFF171B24, 0xFFE5362D, Prefs.BGMODE_GRADIENT},
+            {0xFF2A303B, 0xFF171B23, 0xFFF0F3FA, 0xFF79B8FF, Prefs.BGMODE_GRADIENT},
+            {0xFFD1263A, 0xFF7A0F1D, 0xFFFFFFFF, 0xFFFFD9DE, Prefs.BGMODE_GRADIENT}
     };
     private static final int[] RAINBOW = {0xFFFF5F6D, 0xFFFFC371, 0xFF47E1A6, 0xFF5B8DEF};
 
@@ -3826,6 +3868,7 @@ public class MainActivity extends Activity {
                         p.edit().putInt(Prefs.ADIGITS, on ? 1 : 0).apply();
                         changed(N_STYLE);
                     }), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Analog colour", acolorRow()), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
 
         // shape
@@ -3855,6 +3898,13 @@ public class MainActivity extends Activity {
                     changed(N_STYLE);
                 })), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
+
+        // rim, digital only
+        if (!analog0) styleBox.addView(labelled("Rim", ui.segmented(new String[]{"Off", "Thin", "Metal"},
+                Prefs.getInt(p, Prefs.RIM), v -> {
+                    p.edit().putInt(Prefs.RIM, v).apply();
+                    changed(N_STYLE);
+                })), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         // ring
         styleBox.addView(labelled("Progress ring", ui.segmented(new String[]{"Off", "Thin", "Medium", "Thick"},
@@ -3898,11 +3948,34 @@ public class MainActivity extends Activity {
         styleBox.addView(resetBubble, lp(WRAP, WRAP, 0, 0, 0, 8));
     }
 
+    /** Auto (the dial's own colour) followed by six colours for the analog hands and sector. */
+    private View acolorRow() {
+        LinearLayout row = ui.horizontal();
+        int cur = Prefs.getInt(p, Prefs.ACOLOR);
+        int[] cols = {0xFF8792A6, 0xFFE5362D, 0xFF2F6FEA, 0xFFF4B740, 0xFF3DDC97, 0xFFB69AFF, 0xFFFFFFFF};
+        for (int i = 0; i < cols.length; i++) {
+            final int idx = i;
+            View dot = new View(this);
+            android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+            gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            gd.setColor(cols[i]);
+            gd.setStroke(cur == i ? dp(3) : dp(1), cur == i ? ui.primary : 0x55888888);
+            dot.setBackground(gd);
+            dot.setOnClickListener(v -> {
+                p.edit().putInt(Prefs.ACOLOR, idx).apply();
+                changed(N_STYLE);
+                fillStyle();
+            });
+            row.addView(dot, lp(dp(32), dp(32), 0, 0, 10, 0));
+        }
+        return row;
+    }
+
     /** Puts every bubble look setting back to its default. The bubble colour follows the app colour again. */
     private void resetBubbleStyle(int appColorIndex) {
         SharedPreferences.Editor ed = p.edit();
         String[] keys = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE,
-                Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS};
+                Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS, Prefs.RIM, Prefs.ACOLOR};
         for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
         ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]);
         ed.apply();
@@ -4936,6 +5009,9 @@ final class Prefs {
     static final String ADIAL = "adial";
     static final String ADIGITS = "adigits";
     static final String ASMOOTH = "asmooth";
+    static final String RIM = "rim";
+    static final String ABEAT = "abeat";
+    static final String ACOLOR = "acolor";
     static final String SHAPE = "shape";
     static final String FONT = "font";
     /** 0 off, 1 thin, 2 medium, 3 thick */
@@ -5063,6 +5139,9 @@ final class Prefs {
             case ADIAL: return 0;
             case ADIGITS: return 0;
             case ASMOOTH: return 0;
+            case RIM: return 0;
+            case ABEAT: return 0;
+            case ACOLOR: return 0;
             case SHAPE: return SHAPE_CIRCLE;
             case FONT: return FONT_REGULAR;
             case RING: return 3;
@@ -5515,6 +5594,8 @@ public class SettingsActivity extends Activity {
         head(box, "Analog look", "Only used when Look is Analog.", 12);
         LinearLayout ac = card(box);
         toggle(ac, "Smooth seconds hand", "Off ticks once a second, which uses less battery.", Prefs.ASMOOTH);
+        toggle(ac, "Automatic sweep", "The seconds hand moves in 8 small steps a second, like a mechanical watch. "
+                + "Smooth seconds hand wins if both are on.", Prefs.ABEAT);
         head(box, "Pause by itself", "The timer pauses on its own in these cases. Not during Pomodoro breaks.", 12);
         LinearLayout c = card(box);
         toggle(c, "Pause if screen goes off",
@@ -5661,7 +5742,7 @@ public class SettingsActivity extends Activity {
 
     private void resetSettings() {
         String[] keys = {Prefs.THEME, Prefs.APP_COLOR, Prefs.BUBBLE_MATCH, Prefs.BG, Prefs.BG2, Prefs.BGMODE,
-                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.ASMOOTH, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
+                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
                 Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
                 Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
                 Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
@@ -6757,6 +6838,8 @@ public class DeskActivity extends Activity {
     private int lastRh;
     private int lastCw;
     private int lastCh;
+    private int lastInfoH = -1;
+    private int reservePx;
 
     private final Runnable hideBar = new Runnable() {
         @Override
@@ -6776,7 +6859,9 @@ public class DeskActivity extends Activity {
         @Override
         public void run() {
             show();
-            handler.postDelayed(this, 200L);
+            boolean fast = Prefs.getInt(p, Prefs.LOOK) == 1 && (Prefs.getInt(p, Prefs.ASMOOTH) == 1
+                    || Prefs.getInt(p, Prefs.ABEAT) == 1);
+            handler.postDelayed(this, fast ? 60L : 200L);
         }
     };
 
@@ -6990,13 +7075,23 @@ public class DeskActivity extends Activity {
         boolean pill = Prefs.getInt(p, Prefs.SHAPE) == Prefs.SHAPE_PILL;
         float wf = pill ? 1.7f : 1f;
         float hf = pill ? 0.7f : 1f;
-        float s = Math.min(hDp * 0.72f / hf, wDp * 0.88f / wf);
-        bv.sizeDp = Math.round(Math.min(s, 900f));
+        // The bubble gets the space above the bottom text, so the two never overlap.
+        int infoH = info.getHeight() > 0 ? info.getHeight() : dp(90);
+        reservePx = infoH + dp(28) + dp(20);
+        float availH = hDp - reservePx / dm.density;
+        float s = Math.min(Math.max(availH, 60f) * 0.92f / hf, wDp * 0.88f / wf);
+        bv.sizeDp = Math.round(Math.max(60f, Math.min(s, 900f)));
+        FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) bv.getLayoutParams();
+        if (blp != null) blp.bottomMargin = reservePx;
         bv.requestLayout();
         bv.invalidate();
     }
 
     private void show() {
+        if (info.getHeight() != lastInfoH) {
+            lastInfoH = info.getHeight();
+            fit();
+        }
         long nowMs = System.currentTimeMillis();
         if (nowMs - infoAt > 5000L) {
             infoAt = nowMs;
@@ -7042,17 +7137,17 @@ public class DeskActivity extends Activity {
             bv.setTranslationY(0f);
             info.setTranslationX(0f);
         }
-        long step = System.currentTimeMillis() / 60000L;
+        // Stays still, then moves gently to a new spot once every 10 minutes, inside the free area only.
+        long step = System.currentTimeMillis() / 600000L;
         if (step != moveStep && rw > 0 && rh > 0) {
             moveStep = step;
             float[][] spots = {{0, 0}, {-1, -0.6f}, {1, 0.5f}, {-0.6f, 1}, {0.7f, -1}, {1, 1}, {-1, 0.2f}};
             float[] sp = spots[(int) (step % spots.length)];
             float roomX = Math.max(0f, rw - cw) / 2f;
-            float roomY = Math.max(0f, rh - ch) / 2f;
-            float ax = Math.min(dp(18), roomX);
-            float ay = Math.min(dp(18), roomY);
+            float roomY = Math.max(0f, rh - reservePx - ch) / 2f;
+            float ax = Math.min(dp(12), roomX);
+            float ay = Math.min(dp(12), roomY);
             bv.animate().translationX(sp[0] * ax).translationY(sp[1] * ay).setDuration(2500L).start();
-            info.animate().translationX(sp[0] * Math.min(dp(4), ax)).setDuration(2500L).start();
         }
     }
 }
@@ -8679,7 +8774,10 @@ final class WhatsNew {
                     + "\u2022 Analog: Clock style Classic or Minimal, Show time digits, and Smooth seconds hand in Advanced (off ticks once a second to save battery).\n\n"
                     + "\u2022 Paused analog: the hands stay put and a small plate with the pause symbol fades over the centre.\n\n"
                     + "\u2022 Home shows your unfinished timer with a Resume button.\n\n"
-                    + "\u2022 Settings opens with Download latest version.\n\n",
+                    + "\u2022 Settings opens with Download latest version.\n\n"
+                    + "\u2022 Desk mode: the clock has its own space above the bottom text, so they never overlap. It stays still and moves gently to a new spot every 10 minutes.\n\n"
+                    + "\u2022 Analog: Automatic sweep in Advanced (8 steps a second, like a mechanical watch), a bigger, brighter pause plate, and an Analog colour row in Style.\n\n"
+                    + "\u2022 Bubble: a soft shadow, a Rim setting (Off, Thin or Metal), and three new themes: Ivory, Graphite and Tomato.\n\n",
             "\u2022 New Home page, now the first tab: a greeting that changes with the time of day, today's progress, a quote, one tap Start, your presets and the last 7 days. Watchu asks once what to call you.\n\n"
                     + "\u2022 The Desk mode button is now at the top of every page.\n\n"
                     + "\u2022 Theme, app colour and Same colour as app moved to Settings, under Theme and colour. Style is just the bubble now.\n\n"
