@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.31'
+        versionName '1.32'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -138,13 +138,16 @@ package com.floaty.timer;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PathMeasure;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.SweepGradient;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.SystemClock;
@@ -191,6 +194,7 @@ class BubbleView extends View {
     private final RectF corner = new RectF();
     private final Path ringPath = new Path();
     private final Path seg = new Path();
+    private final RectF sq = new RectF();
 
     BubbleView(Context c) {
         super(c);
@@ -219,6 +223,9 @@ class BubbleView extends View {
         bgMode = Prefs.getInt(p, Prefs.BGMODE);
         fg = Prefs.getInt(p, Prefs.FG);
         accent = Prefs.getInt(p, Prefs.ACCENT);
+        dialLight = Prefs.getInt(p, Prefs.ADIAL) == 1;
+        dialDigits = Prefs.getInt(p, Prefs.ADIGITS) == 1;
+        dialSmooth = Prefs.getInt(p, Prefs.ASMOOTH) == 1;
         updateTypeface();
         requestLayout();
         invalidate();
@@ -344,8 +351,8 @@ class BubbleView extends View {
      */
     void setDial(int face, int kind, float prog, float hourDeg, float minDeg, float secDeg,
                  boolean secHand, String t, String l, int rc, boolean hl) {
-        analogFace = face + 1;
-        aface = face;
+        analogFace = 1;
+        aface = face > 1 ? 0 : face;
         akind = kind;
         angHour = hourDeg;
         angMin = minDeg;
@@ -418,6 +425,10 @@ class BubbleView extends View {
         float w = getWidth();
         float h = getHeight();
         if (w <= 0f || h <= 0f) return;
+        if (analogFace != 0) {
+            drawAnalog(c, w, h);
+            return;
+        }
 
         int a = Math.round(255f * opacityPct / 100f);
         int body = highlight ? accent : bg;
@@ -459,11 +470,6 @@ class BubbleView extends View {
                 drawShape(c, r, outline, w, h);
             }
             outline.setStrokeWidth(density);
-        }
-
-        if (analogFace != 0) {
-            drawAnalog(c, w, h, ink, accentC);
-            return;
         }
 
         boolean circle = shape == Prefs.SHAPE_CIRCLE;
@@ -678,115 +684,261 @@ class BubbleView extends View {
 
     // ---------------------------------------------------------------- analog dials
 
-    private void drawAnalog(Canvas c, float w, float h, int ink, int accentC) {
+    /** Dial colours: false = dark dial, true = light dial (like the real timers). */
+    boolean dialLight = false;
+    boolean dialDigits = false;
+    boolean dialSmooth = false;
+    /** Scale of a countdown dial in minutes (timer, Pomodoro); the stopwatch always uses 60. */
+    int scaleMin = 60;
+
+    private static final int[] NICE = {5, 10, 15, 20, 25, 30, 45, 60};
+    private Bitmap dialCache;
+    private String dialKey = "";
+    private final Paint dialFill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dialLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint dialText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path dialTri = new Path();
+
+    /** Nicest whole-minute scale that fits the duration (5, 10, 15, 20, 25, 30, 45 or 60). */
+    static int niceScale(long ms) {
+        long m = (ms + 59999L) / 60000L;
+        for (int n : NICE) if (m <= n) return n;
+        return 60;
+    }
+
+    /** kind: 0 clock, 1 countdown, 2 stopwatch, 3 Pomodoro. */
+    private int dAccent(int kind) {
+        if (kind == 0) return dialLight ? 0xFFE5362D : 0xFF79B8FF;
+        if (kind == 2) return dialLight ? 0xFFE5362D : 0xFFFF5B62;
+        if (kind == 3) return dialLight ? 0xFFE5362D : 0xFFFF6475;
+        return dialLight ? 0xFF2F6FEA : 0xFFB69AFF;
+    }
+
+    private void drawAnalog(Canvas c, float w, float h) {
+        pauseCycle();
+        boolean clock = akind == 0;
+        boolean stop = akind == 2;
+        boolean compact = sizeDp < 90;
         float cx = w / 2f;
         float cy = h / 2f;
-        float rad = Math.min(w, h) / 2f;
-        float dial = rad * 0.86f;
-        float breathe = paused ? breatheNow() : 1f;
-        int acc = paused ? withAlpha(pauseColor(accentC), Math.round(255f * breathe)) : accentC;
-        boolean clock = akind == 0;
-        float frac = clock ? (showSecHand ? angSec : angMin) / 360f : clamp01(progress);
-        float ang = frac * 360f;
-        arc.setStyle(Paint.Style.STROKE);
-        arc.setStrokeCap(Paint.Cap.ROUND);
+        float R = Math.min(w, h) / 2f - density * 5f;
+        float F = R * 0.90f;
+        int ink = dialLight ? 0xFF1B2358 : 0xFFF0F3FA;
+        int acc = dAccent(akind);
+        if (ringColor != 0 && !clock && !stop) acc = ringColor;
+        int hA = paused ? 0xA0 : 0xFF;
 
-        if (aface == 0) {
-            for (int i = 0; i < 12; i++) {
-                boolean major = i % 3 == 0;
-                float len = dial * (major ? 0.16f : 0.09f);
-                double a = Math.toRadians(i * 30.0);
-                float dx = (float) Math.sin(a);
-                float dy = (float) -Math.cos(a);
-                arc.setStrokeWidth(Math.max(density * 1.2f, dial * (major ? 0.05f : 0.03f)));
-                arc.setColor(withAlpha(ink, major ? 255 : 150));
-                c.drawLine(cx + dx * dial, cy + dy * dial, cx + dx * (dial - len), cy + dy * (dial - len), arc);
-            }
-            if (clock) {
-                mainText.setColor(ink);
-                mainText.setTextSize(dial * 0.26f);
-                float off = mainText.getTextSize() * 0.36f;
-                float nr = dial * 0.68f;
-                c.drawText("12", cx, cy - nr + off, mainText);
-                c.drawText("3", cx + nr, cy + off, mainText);
-                c.drawText("6", cx, cy + nr + off, mainText);
-                c.drawText("9", cx - nr, cy + off, mainText);
-            }
-        } else if (aface == 1) {
-            for (int i = 0; i < 4; i++) {
-                double a = Math.toRadians(i * 90.0);
-                fill.setColor(withAlpha(ink, 170));
-                c.drawCircle(cx + (float) Math.sin(a) * dial * 0.92f, cy - (float) Math.cos(a) * dial * 0.92f,
-                        Math.max(density, dial * 0.03f), fill);
-            }
-        } else if (aface == 2) {
-            r2.set(cx - dial, cy - dial, cx + dial, cy + dial);
-            fill.setColor(withAlpha(ink, 28));
-            c.drawCircle(cx, cy, dial, fill);
-            fill.setColor(withAlpha(acc, clock ? 120 : 230));
-            if (frac > 0.002f) c.drawArc(r2, -90f, ang, true, fill);
-            if (!clock) {
-                fill.setColor(withAlpha(bg, Math.round(255f * opacityPct / 100f)));
-                c.drawCircle(cx, cy, dial * 0.64f, fill);
-            }
-        } else {
-            float sw = dial * 0.13f;
-            float rr = dial - sw / 2f;
-            r2.set(cx - rr, cy - rr, cx + rr, cy + rr);
-            arc.setStrokeWidth(sw);
-            arc.setColor(withAlpha(ink, 40));
-            c.drawOval(r2, arc);
-            if (frac > 0.002f) {
-                arc.setColor(acc);
-                c.drawArc(r2, -90f, ang, false, arc);
-            }
-            double a = Math.toRadians(ang);
-            fill.setColor(acc);
-            c.drawCircle(cx + (float) Math.sin(a) * rr, cy - (float) Math.cos(a) * rr, sw * 0.85f, fill);
+        String key = (int) w + "x" + (int) h + "|" + dialLight + "|" + akind + "|" + aface + "|" + compact + "|" + scaleMin;
+        if (dialCache == null || !key.equals(dialKey)) {
+            dialKey = key;
+            dialCache = Bitmap.createBitmap((int) w, (int) h, Bitmap.Config.ARGB_8888);
+            buildDial(new Canvas(dialCache), cx, cy, R, F, clock, stop, compact);
         }
+        c.drawBitmap(dialCache, 0f, 0f, null);
+
+        // Seconds: ticks once a second unless smooth sweep is on.
+        float secD = angSec;
+        if (!dialSmooth && clock) secD = (float) Math.floor(angSec / 6f) * 6f;
+        float frac = clamp01(progress);
+        if (!dialSmooth && stop) frac = (float) Math.floor(frac * 60f) / 60f;
 
         if (clock) {
-            float hl = aface == 3 ? 0.46f : 0.50f;
-            float ml = aface == 3 ? 0.66f : 0.74f;
-            float tw = aface == 1 ? 0.6f : 1f;
-            hand(c, cx, cy, angHour, dial * hl, dial * 0.06f, Math.max(density * 2f, dial * 0.08f * tw), ink);
-            hand(c, cx, cy, angMin, dial * ml, dial * 0.06f, Math.max(density * 1.6f, dial * 0.055f * tw), ink);
-            if (showSecHand && aface != 3 && aface != 2) {
-                hand(c, cx, cy, angSec, dial * 0.80f, dial * 0.14f, Math.max(density, dial * 0.025f), acc);
+            int ik = withAlpha(ink, hA);
+            hand(c, cx, cy, angHour, F * 0.50f, F * 0.10f, F * 0.11f, ik);
+            hand(c, cx, cy, angMin, F * 0.74f, F * 0.12f, F * 0.075f, ik);
+            if (showSecHand) {
+                hand(c, cx, cy, secD, F * 0.82f, F * 0.16f, Math.max(density * 1.5f, F * 0.025f), withAlpha(acc, hA));
             }
-            fill.setColor(acc);
-            c.drawCircle(cx, cy, Math.max(density * 2.5f, dial * 0.06f), fill);
+            fill.setColor(ik);
+            c.drawCircle(cx, cy, F * 0.05f, fill);
+            fill.setColor(withAlpha(acc, hA));
+            c.drawCircle(cx, cy, F * 0.022f, fill);
+        } else if (stop) {
+            // Minutes subdial at the top, then the red second hand.
+            float sy = cy - F * 0.42f;
+            hand(c, cx, sy, angMin, F * 0.18f, F * 0.04f, F * 0.02f, withAlpha(dialLight ? 0xFF1B2358 : 0xFFF4B740, hA));
+            hand(c, cx, cy, frac * 360f, F * 0.84f, F * 0.16f, F * 0.028f, withAlpha(acc, hA));
+            fill.setColor(withAlpha(acc, hA));
+            c.drawCircle(cx, cy, F * 0.045f, fill);
         } else {
-            if (aface == 0 || aface == 1) {
-                float tw = aface == 1 ? 0.6f : 1f;
-                hand(c, cx, cy, ang, dial * 0.78f, dial * 0.10f, Math.max(density * 1.6f, dial * 0.06f * tw), acc);
-                fill.setColor(acc);
-                c.drawCircle(cx, cy, Math.max(density * 2.5f, dial * 0.06f), fill);
+            // Time-Timer style: the sector shrinks clockwise; its edge is the hand.
+            float rr = F * 0.66f;
+            sq.set(cx - rr, cy - rr, cx + rr, cy + rr);
+            fill.setColor(dialLight ? 0xFFFFFFFF : 0xFF0E1420);
+            c.drawCircle(cx, cy, rr, fill);
+            if (frac > 0.002f) {
+                fill.setColor(withAlpha(acc, hA));
+                c.drawArc(sq, -90f, 360f * frac, true, fill);
             }
-            if (text != null) {
-                boolean low = aface == 0 || aface == 1;
-                mainText.setColor(ink);
-                float ts = dial * (low ? 0.27f : 0.34f);
-                mainText.setTextSize(ts);
-                float tw2 = mainText.measureText(text);
-                float maxw = dial * (low ? 1.2f : 1.15f);
-                if (tw2 > maxw) {
-                    ts = ts * maxw / tw2;
-                    mainText.setTextSize(ts);
-                }
-                float ty = low ? cy + dial * 0.50f + ts * 0.36f : cy + ts * 0.36f - (label != null ? dial * 0.05f : 0f);
-                c.drawText(text, cx, ty, mainText);
-                if (label != null) {
-                    float ls = dial * 0.13f;
-                    labelText.setTextSize(ls);
-                    labelText.setColor(acc);
-                    float ly = low ? cy + dial * 0.74f : cy + dial * 0.40f;
-                    c.drawText(label, cx, ly, labelText);
-                }
+            dialLine.setShader(null);
+            dialLine.setStyle(Paint.Style.STROKE);
+            dialLine.setStrokeWidth(F * 0.012f);
+            dialLine.setColor(dialLight ? 0x33000000 : 0x33FFFFFF);
+            c.drawCircle(cx, cy, rr, dialLine);
+            fill.setColor(withAlpha(acc, 255));
+            dialTri.rewind();
+            dialTri.moveTo(cx, cy - F * 0.84f);
+            dialTri.lineTo(cx - F * 0.05f, cy - F * 0.97f);
+            dialTri.lineTo(cx + F * 0.05f, cy - F * 0.97f);
+            dialTri.close();
+            c.drawPath(dialTri, fill);
+            fill.setColor(dialLight ? 0xFFD8DEE8 : 0xFFE9EDF5);
+            c.drawCircle(cx, cy, F * 0.06f, fill);
+            if (akind == 3) {
+                fill.setColor(withAlpha(acc, 255));
+                c.drawCircle(cx, cy, F * 0.035f, fill);
             }
         }
-        arc.setStrokeCap(Paint.Cap.ROUND);
-        if (paused && !reduced) postInvalidateDelayed(50L);
+
+        // Digits (optional) and the pause symbol share one spot under the centre.
+        boolean digitsShown = dialDigits && !compact && text != null && text.length() > 0;
+        float dy = cy + F * 0.36f;
+        if (digitsShown) {
+            int tA = paused ? Math.round(255f * pmDigits) : 255;
+            dialText.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            dialText.setTextAlign(Paint.Align.CENTER);
+            dialText.setColor(withAlpha(ink, tA));
+            float ts = F * 0.20f;
+            dialText.setTextSize(ts);
+            float tw = dialText.measureText(text);
+            if (tw > F * 1.1f) {
+                ts = ts * F * 1.1f / tw;
+                dialText.setTextSize(ts);
+            }
+            if (tA > 0) c.drawText(text, cx, dy + ts * 0.36f, dialText);
+            if (label != null && !stop) {
+                dialText.setTextSize(F * 0.10f);
+                dialText.setColor(withAlpha(acc, tA));
+                c.drawText(label, cx, cy + F * 0.52f, dialText);
+            }
+            if (paused && pmIcon > 0.01f) drawPauseBars(c, cx, dy, F * 0.17f, F * 0.05f, F * 0.05f, pauseColor(acc), pmIcon);
+        } else if (paused && pmIcon > 0.01f) {
+            // A small dark plate with the pause symbol fades over the centre; the hands stay readable around it.
+            float pr = F * 0.17f;
+            fill.setColor(withAlpha(dialLight ? 0xFF1B2358 : 0xFF0E1420, Math.round(230f * pmIcon)));
+            c.drawCircle(cx, cy, pr, fill);
+            dialLine.setStyle(Paint.Style.STROKE);
+            dialLine.setStrokeWidth(F * 0.012f);
+            dialLine.setColor(withAlpha(pauseColor(acc), Math.round(180f * pmIcon)));
+            c.drawCircle(cx, cy, pr - F * 0.01f, dialLine);
+            drawPauseBars(c, cx, cy, F * 0.17f, F * 0.05f, F * 0.05f, pauseColor(acc), pmIcon);
+        }
+
+        if (paused && !reduced) {
+            // The thin outer ring breathes; the dial itself never fades.
+            dialLine.setStyle(Paint.Style.STROKE);
+            dialLine.setStrokeWidth(density * 2.5f);
+            dialLine.setColor(withAlpha(pauseColor(acc), Math.round(110f * breatheNow())));
+            c.drawCircle(cx, cy, R + density * 2f, dialLine);
+            postInvalidateDelayed(40L);
+        }
+    }
+
+    private void drawPauseBars(Canvas c, float cx, float cy, float bh, float bw, float gap, int col, float a) {
+        fill.setColor(withAlpha(col, Math.round(255f * a)));
+        c.drawRoundRect(cx - gap / 2f - bw, cy - bh / 2f, cx - gap / 2f, cy + bh / 2f, bw * 0.3f, bw * 0.3f, fill);
+        c.drawRoundRect(cx + gap / 2f, cy - bh / 2f, cx + gap / 2f + bw, cy + bh / 2f, bw * 0.3f, bw * 0.3f, fill);
+    }
+
+    /** Everything that does not move: bezel, face, ticks, numerals and the stopwatch subdial. */
+    private void buildDial(Canvas b, float cx, float cy, float R, float F, boolean clock, boolean stop, boolean compact) {
+        int ink = dialLight ? 0xFF1B2358 : 0xFFF0F3FA;
+        int tickCol = dialLight ? 0xFF8A93A8 : 0xFF8792A6;
+        int majorCol = dialLight ? 0xFF59627A : 0xFFB7BFCE;
+
+        // Metal bezel with a soft shadow.
+        float bw = R * 0.09f;
+        dialLine.setStyle(Paint.Style.STROKE);
+        dialLine.setStrokeWidth(bw);
+        dialLine.setShader(new SweepGradient(cx, cy, new int[]{0xFFC9D0DD, 0xFF6B7588, 0xFFE9EDF5,
+                0xFF59627A, 0xFFB7BFCE, 0xFF6B7588, 0xFFC9D0DD}, null));
+        dialLine.setShadowLayer(R * 0.05f, 0f, R * 0.025f, 0x66000000);
+        b.drawCircle(cx, cy, R - bw / 2f, dialLine);
+        dialLine.clearShadowLayer();
+        dialLine.setShader(null);
+
+        // Face with a faint glass highlight.
+        fill.setStyle(Paint.Style.FILL);
+        fill.setShader(new RadialGradient(cx, cy, F, dialLight ? 0xFFFFFDF8 : 0xFF1F2839,
+                dialLight ? 0xFFEBE7DD : 0xFF151C29, Shader.TileMode.CLAMP));
+        b.drawCircle(cx, cy, F, fill);
+        fill.setShader(null);
+        fill.setColor(0x1AFFFFFF);
+        sq.set(cx - F * 0.9f, cy - F * 0.95f, cx + F * 0.9f, cy + F * 0.25f);
+        b.drawOval(sq, fill);
+
+        // Ticks: 60 for clock and stopwatch, one per minute of the scale otherwise.
+        int n = (clock || stop) ? 60 : scaleMin;
+        dialLine.setStyle(Paint.Style.STROKE);
+        dialLine.setStrokeCap(Paint.Cap.BUTT);
+        for (int i = 0; i < n; i++) {
+            boolean major = i % 5 == 0;
+            if (compact && !major) continue;
+            double a = Math.toRadians(i * 360.0 / n);
+            float dx = (float) Math.sin(a);
+            float dy = (float) -Math.cos(a);
+            float len = F * (major ? 0.13f : 0.06f);
+            dialLine.setStrokeWidth(F * (major ? 0.03f : 0.013f));
+            dialLine.setColor(major ? majorCol : tickCol);
+            b.drawLine(cx + dx * F * 0.94f, cy + dy * F * 0.94f,
+                    cx + dx * (F * 0.94f - len), cy + dy * (F * 0.94f - len), dialLine);
+        }
+
+        // Numerals (clock Classic: 12, 3, 6, 9; clock Minimal: red or white quarter bars).
+        dialText.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        dialText.setTextAlign(Paint.Align.CENTER);
+        dialText.setColor(ink);
+        if (clock && aface == 1) {
+            dialLine.setStrokeWidth(F * 0.05f);
+            dialLine.setColor(dialLight ? 0xFFE5362D : 0xFFE9EDF5);
+            for (int q = 0; q < 4; q++) {
+                double a = Math.toRadians(q * 90.0);
+                float dx = (float) Math.sin(a);
+                float dy = (float) -Math.cos(a);
+                b.drawLine(cx + dx * F * 0.66f, cy + dy * F * 0.66f, cx + dx * F * 0.80f, cy + dy * F * 0.80f, dialLine);
+            }
+        } else if (clock) {
+            dialText.setTextSize(F * (compact ? 0.30f : 0.26f));
+            float off = dialText.getTextSize() * 0.36f;
+            float nr = F * 0.70f;
+            b.drawText("12", cx, cy - nr + off, dialText);
+            b.drawText("3", cx + nr, cy + off, dialText);
+            b.drawText("6", cx, cy + nr + off, dialText);
+            b.drawText("9", cx - nr, cy + off, dialText);
+        } else {
+            int step = compact ? (scaleMin >= 45 ? 15 : (scaleMin >= 20 ? 10 : 5)) : 5;
+            dialText.setTextSize(F * (compact ? 0.22f : 0.13f));
+            float off = dialText.getTextSize() * 0.36f;
+            for (int v = 0; v < scaleMin; v += step) {
+                double a = Math.toRadians(v * 360.0 / scaleMin);
+                float nr = F * 0.74f;
+                String s = (stop && v == 0) ? "60" : String.valueOf(v);
+                b.drawText(s, cx + (float) Math.sin(a) * nr, cy - (float) Math.cos(a) * nr + off, dialText);
+            }
+        }
+
+        // Stopwatch minutes subdial.
+        if (stop && !compact) {
+            float sr = F * 0.22f;
+            float sy = cy - F * 0.42f;
+            fill.setColor(dialLight ? 0xFFF4F1EA : 0xFF101620);
+            b.drawCircle(cx, sy, sr, fill);
+            dialLine.setStrokeWidth(F * 0.01f);
+            dialLine.setColor(tickCol);
+            b.drawCircle(cx, sy, sr, dialLine);
+            for (int i = 0; i < 60; i++) {
+                boolean major = i % 5 == 0;
+                double a = Math.toRadians(i * 6.0);
+                float dx = (float) Math.sin(a);
+                float dy = (float) -Math.cos(a);
+                float len = sr * (major ? 0.16f : 0.08f);
+                dialLine.setStrokeWidth(F * (major ? 0.01f : 0.006f));
+                dialLine.setColor(major ? majorCol : tickCol);
+                b.drawLine(cx + dx * sr * 0.92f, sy + dy * sr * 0.92f,
+                        cx + dx * (sr * 0.92f - len), sy + dy * (sr * 0.92f - len), dialLine);
+            }
+        }
+        dialLine.setStrokeCap(Paint.Cap.ROUND);
     }
 }
 FLOATY_EOF
@@ -958,6 +1110,7 @@ public class FloatingService extends Service {
     static volatile boolean dPaused = false;
     static volatile int dPauseKind = 0;
     static volatile boolean dSecHand = false;
+    static volatile int dScale = 60;
     static volatile boolean dClock = false;
 
     /** True while the service (and its bubble) exists. */
@@ -1957,6 +2110,13 @@ public class FloatingService extends Service {
         dClock = mode == Prefs.MODE_CLOCK;
     }
 
+    private int dialKind() {
+        if (mode == Prefs.MODE_CLOCK) return 0;
+        if (mode == Prefs.MODE_STOPWATCH) return 2;
+        if (mode == Prefs.MODE_POMODORO) return 3;
+        return 1;
+    }
+
     private void update() {
         if (bubble == null) return;
         long now = SystemClock.elapsedRealtime();
@@ -2045,11 +2205,16 @@ public class FloatingService extends Service {
         bubble.setPaused(mode != Prefs.MODE_CLOCK && !timerRunning && !alarming && prog >= 0f, pauseKind());
         boolean isPaused = mode != Prefs.MODE_CLOCK && !timerRunning && !alarming && prog >= 0f;
         boolean analogLook = Prefs.getInt(prefs, Prefs.LOOK) == 1;
+        int dk = dialKind();
+        bubble.scaleMin = dk == 2 ? 60 : BubbleView.niceScale(totalMs);
+        dScale = bubble.scaleMin;
         pub(text, lbl, prog, ringOverride, flash, isPaused, analogLook ? Prefs.getInt(prefs, Prefs.AFACE) : -1,
-                mode == Prefs.MODE_STOPWATCH ? 2 : 1, 0f, 0f, 0f, false);
+                dk, 0f, 0f, 0f, false);
         if (Prefs.getInt(prefs, Prefs.LOOK) == 1) {
-            bubble.setDial(Prefs.getInt(prefs, Prefs.AFACE), mode == Prefs.MODE_STOPWATCH ? 2 : 1,
-                    prog < 0f ? 0f : prog, 0f, 0f, 0f, false, text, lbl, ringOverride, flash);
+            float subMin = 0f;
+            if (dk == 2) subMin = (((accumulatedMs + (timerRunning ? now - baseElapsed : 0L)) % 3600000L) / 60000f) * 6f;
+            bubble.setDial(Prefs.getInt(prefs, Prefs.AFACE), dk,
+                    prog < 0f ? 0f : prog, 0f, subMin, 0f, false, text, lbl, ringOverride, flash);
             return;
         }
         bubble.setState(text, lbl, prog, ringOverride, flash);
@@ -2958,6 +3123,9 @@ public class MainActivity extends Activity {
         homeStart.addView(homeStartIcon, lp(dp(50), dp(50), 12, 0, 0, 0));
         homeStart.setOnClickListener(v -> onStartStop());
         updateHomeStart();
+        homeResumeHolder = ui.vertical();
+        addHome(homeResumeHolder, lp(MATCH, WRAP, 0, 4, 0, 0), 1);
+        updateResume();
         addHome(homeStart, lp(MATCH, WRAP, 0, 4, 0, 16), 1);
 
         // presets: your own (up to 3), or quick times until you save one
@@ -3268,10 +3436,16 @@ public class MainActivity extends Activity {
     private LinearLayout timerBox2;
     private LinearLayout resumeHolder;
 
-    /** Shows "Resume" for an unfinished timer when the floating timer is not running. */
+    private LinearLayout homeResumeHolder;
+
+    /** Shows "Resume" for an unfinished timer on the Timer tab and on Home. */
     private void updateResume() {
-        if (resumeHolder == null) return;
-        resumeHolder.removeAllViews();
+        if (resumeHolder != null) fillResume(resumeHolder);
+        if (homeResumeHolder != null) fillResume(homeResumeHolder);
+    }
+
+    private void fillResume(LinearLayout holder) {
+        holder.removeAllViews();
         if (FloatingService.active) return;
         Resume.Snap sn = Resume.load(p);
         if (sn == null) return;
@@ -3296,7 +3470,7 @@ public class MainActivity extends Activity {
         go.setPadding(dp(16), dp(10), dp(16), dp(10));
         go.setOnClickListener(v -> startTimerService(true));
         card.addView(go);
-        resumeHolder.addView(card, lp(MATCH, WRAP, 0, 0, 0, 14));
+        holder.addView(card, lp(MATCH, WRAP, 0, 0, 0, 14));
     }
 
     private final java.util.HashMap<String, TextView> valueViews = new java.util.HashMap<>();
@@ -3609,6 +3783,8 @@ public class MainActivity extends Activity {
         styleBox.addView(ui.text("How the floating timer looks. The preview above changes as you do.", 13,
                 ui.variant), lp(MATCH, WRAP, 0, 0, 0, 10));
 
+        final boolean analog0 = Prefs.getInt(p, Prefs.LOOK) == 1;
+        if (!analog0) {
         // themes
         styleBox.addView(ui.medium("Themes", 14, ui.variant), lp(MATCH, WRAP, 0, 4, 0, 6));
         HorizontalScrollView hs = new HorizontalScrollView(this);
@@ -3622,6 +3798,7 @@ public class MainActivity extends Activity {
         hs.addView(row);
         styleBox.addView(hs, lp(MATCH, WRAP, 0, 0, 0, 10));
 
+        }
         // look: digital or analog
         final boolean analog = Prefs.getInt(p, Prefs.LOOK) == 1;
         styleBox.addView(labelled("Look", ui.segmented(new String[]{"Digital", "Analog"}, analog ? 1 : 0, v -> {
@@ -3631,11 +3808,31 @@ public class MainActivity extends Activity {
             changed(N_STYLE);
         })), lp(MATCH, WRAP, 0, 0, 0, 10));
 
+        // analog dial options, shown only while Analog is on
+        if (analog) {
+            styleBox.addView(labelled("Dial", ui.segmented(new String[]{"Dark", "Light"},
+                    Prefs.getInt(p, Prefs.ADIAL), v -> {
+                        p.edit().putInt(Prefs.ADIAL, v).apply();
+                        changed(N_STYLE);
+                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            int cs = Prefs.getInt(p, Prefs.AFACE) > 1 ? 0 : Prefs.getInt(p, Prefs.AFACE);
+            styleBox.addView(labelled("Clock style", ui.segmented(new String[]{"Classic", "Minimal"},
+                    cs, v -> {
+                        p.edit().putInt(Prefs.AFACE, v).apply();
+                        changed(N_STYLE);
+                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(ui.switchRow("Show time digits", "Time under the centre, pause symbol takes its place",
+                    Prefs.getInt(p, Prefs.ADIGITS) == 1, (b, on) -> {
+                        p.edit().putInt(Prefs.ADIGITS, on ? 1 : 0).apply();
+                        changed(N_STYLE);
+                    }), lp(MATCH, WRAP, 0, 0, 0, 10));
+        }
+
         // shape
-        styleBox.addView(labelled("Shape", shapeSegment()), lp(MATCH, WRAP, 0, 0, 0, 10));
+        if (!analog0) styleBox.addView(labelled("Shape", shapeSegment()), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         styleBox.addView(slider("Size", Prefs.SIZE, 60, 240, "dp"), lp(MATCH, WRAP, 0, 0, 0, 2));
-        styleBox.addView(slider("See-through", Prefs.OPACITY, 30, 100, "%"), lp(MATCH, WRAP, 0, 0, 0, 8));
+        if (!analog0) styleBox.addView(slider("See-through", Prefs.OPACITY, 30, 100, "%"), lp(MATCH, WRAP, 0, 0, 0, 8));
 
         // everything else is folded away
         TextView more = ui.chip(moreStyle ? "Fewer style options  \u25B4" : "More style options  \u25BE", moreStyle, true);
@@ -3645,13 +3842,6 @@ public class MainActivity extends Activity {
         });
         styleBox.addView(more, lp(WRAP, WRAP, 0, 4, 0, 12));
         if (moreStyle) {
-        if (analog) {
-            styleBox.addView(labelled("Face", ui.segmented(new String[]{"Classic", "Minimal", "Wedge", "Ring"},
-                    Prefs.getInt(p, Prefs.AFACE), v -> {
-                        p.edit().putInt(Prefs.AFACE, v).apply();
-                        changed(N_STYLE);
-                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
-        }
         // font
         if (!analog) {
         Typeface[] faces = {
@@ -3674,7 +3864,7 @@ public class MainActivity extends Activity {
                 })), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         // fill
-        styleBox.addView(labelled("Background", ui.segmented(new String[]{"Solid", "Gradient", "Animated"},
+        if (!analog0) styleBox.addView(labelled("Background", ui.segmented(new String[]{"Solid", "Gradient", "Animated"},
                 Prefs.getInt(p, Prefs.BGMODE), v -> {
                     p.edit().putInt(Prefs.BGMODE, v).apply();
                     if (v != Prefs.BGMODE_GRADIENT && colorTarget == 1) colorTarget = 0;
@@ -3683,6 +3873,7 @@ public class MainActivity extends Activity {
                 })), lp(MATCH, WRAP, 0, 0, 0, 12));
 
         // colours
+        if (!analog0) {
         FlowLayout targets = new FlowLayout(this, dp(8));
         boolean grad = Prefs.getInt(p, Prefs.BGMODE) == Prefs.BGMODE_GRADIENT;
         String[] tn = {"Background colour", "Second colour", "Text colour", "Ring colour"};
@@ -3699,6 +3890,7 @@ public class MainActivity extends Activity {
         styleBox.addView(targets, lp(MATCH, WRAP, 0, 0, 0, 8));
         styleBox.addView(swatches(), lp(MATCH, WRAP, 0, 0, 0, 10));
         if (customOpen) styleBox.addView(customPanel(colorTarget), lp(MATCH, WRAP, 0, 0, 0, 10));
+        }
 
         }
         TextView resetBubble = ui.chip("Reset bubble to default", false, true);
@@ -3710,7 +3902,7 @@ public class MainActivity extends Activity {
     private void resetBubbleStyle(int appColorIndex) {
         SharedPreferences.Editor ed = p.edit();
         String[] keys = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE,
-                Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY};
+                Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS};
         for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
         ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]);
         ed.apply();
@@ -4556,8 +4748,11 @@ public class MainActivity extends Activity {
         }
         pv.setPaused(false);
         if (Prefs.getInt(p, Prefs.LOOK) == 1) {
-            pv.setDial(Prefs.getInt(p, Prefs.AFACE), m == Prefs.MODE_STOPWATCH ? 2 : 1,
-                    prog < 0f ? 0.75f : prog, 0f, 0f, 0f, false, t, l, 0, false);
+            pv.scaleMin = m == Prefs.MODE_STOPWATCH ? 60
+                    : BubbleView.niceScale(m == Prefs.MODE_POMODORO ? Prefs.getInt(p, Prefs.POMO_WORK) * 60000L
+                    : (Prefs.getInt(p, Prefs.CD_MIN) * 60L + Prefs.getInt(p, Prefs.CD_SEC)) * 1000L);
+            pv.setDial(Prefs.getInt(p, Prefs.AFACE), m == Prefs.MODE_STOPWATCH ? 2 : (m == Prefs.MODE_POMODORO ? 3 : 1),
+                    prog < 0f ? 0.75f : prog, 0f, m == Prefs.MODE_STOPWATCH ? 8.3f : 0f, 0f, false, t, l, 0, false);
             return;
         }
         pv.setState(t, l, prog, 0, false);
@@ -4738,6 +4933,9 @@ final class Prefs {
     static final String LAST_EVAL = "last_eval";
     /** Analog face: 0 Classic, 1 Minimal, 2 Wedge, 3 Ring */
     static final String AFACE = "aface";
+    static final String ADIAL = "adial";
+    static final String ADIGITS = "adigits";
+    static final String ASMOOTH = "asmooth";
     static final String SHAPE = "shape";
     static final String FONT = "font";
     /** 0 off, 1 thin, 2 medium, 3 thick */
@@ -4862,6 +5060,9 @@ final class Prefs {
             case DESK_NOTICE: return 0;
             case GOAL_MIN: return 180;
             case AFACE: return 0;
+            case ADIAL: return 0;
+            case ADIGITS: return 0;
+            case ASMOOTH: return 0;
             case SHAPE: return SHAPE_CIRCLE;
             case FONT: return FONT_REGULAR;
             case RING: return 3;
@@ -5169,6 +5370,10 @@ public class SettingsActivity extends Activity {
 
     private void pageHub(LinearLayout box) {
         LinearLayout c;
+        LinearLayout dl = card(box);
+        addRow(dl, linkRow(R.drawable.ic_download, "Download latest version",
+                "You have v" + versionText() + ". Tap to get the newest version.", false,
+                v -> openLink(UPDATE_URL)));
         head(box, "Personalise", "Make Watchu yours.", 12);
         c = card(box);
         addRow(c, linkRow(R.drawable.ic_nav_style, "Theme and colour", "Light, dark and the app colour", true,
@@ -5307,6 +5512,9 @@ public class SettingsActivity extends Activity {
                 v -> p.edit().putInt(Prefs.DESK_BRIGHT, v).apply()), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
     }
     private void pageAdvanced(LinearLayout box) {
+        head(box, "Analog look", "Only used when Look is Analog.", 12);
+        LinearLayout ac = card(box);
+        toggle(ac, "Smooth seconds hand", "Off ticks once a second, which uses less battery.", Prefs.ASMOOTH);
         head(box, "Pause by itself", "The timer pauses on its own in these cases. Not during Pomodoro breaks.", 12);
         LinearLayout c = card(box);
         toggle(c, "Pause if screen goes off",
@@ -5453,7 +5661,7 @@ public class SettingsActivity extends Activity {
 
     private void resetSettings() {
         String[] keys = {Prefs.THEME, Prefs.APP_COLOR, Prefs.BUBBLE_MATCH, Prefs.BG, Prefs.BG2, Prefs.BGMODE,
-                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
+                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.ASMOOTH, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
                 Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
                 Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
                 Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
@@ -6808,6 +7016,7 @@ public class DeskActivity extends Activity {
         bv.setPaused(FloatingService.dPaused, FloatingService.dPauseKind);
         int face = FloatingService.dFace;
         if (face >= 0) {
+            bv.scaleMin = FloatingService.dScale;
             bv.setDial(face, FloatingService.dKind, FloatingService.dProg, FloatingService.dHour,
                     FloatingService.dMin, FloatingService.dSecA, FloatingService.dSecHand,
                     FloatingService.dText, FloatingService.dLabel, FloatingService.dRing, FloatingService.dHl);
@@ -8457,15 +8666,20 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 31;
+    static final int VERSION = 32;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Analog dials redrawn, like real timers. Clock, Stopwatch, Timer and Pomodoro each have their own dial. Choose Dark or Light under Look.\n\n"
+                    + "\u2022 Analog: Clock style Classic or Minimal, Show time digits, and Smooth seconds hand in Advanced (off ticks once a second to save battery).\n\n"
+                    + "\u2022 Paused analog: the hands stay put and a small plate with the pause symbol fades over the centre.\n\n"
+                    + "\u2022 Home shows your unfinished timer with a Resume button.\n\n"
+                    + "\u2022 Settings opens with Download latest version.\n\n",
             "\u2022 New Home page, now the first tab: a greeting that changes with the time of day, today's progress, a quote, one tap Start, your presets and the last 7 days. Watchu asks once what to call you.\n\n"
                     + "\u2022 The Desk mode button is now at the top of every page.\n\n"
                     + "\u2022 Theme, app colour and Same colour as app moved to Settings, under Theme and colour. Style is just the bubble now.\n\n"
