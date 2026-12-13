@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.32'
+        versionName '1.34'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -87,6 +87,10 @@ cat > 'app/src/main/AndroidManifest.xml' <<'FLOATY_EOF'
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@android:style/Theme.NoDisplay" />
+
+        <activity
+            android:name=".PermissionActivity"
+            android:exported="false" />
 
         <activity
             android:name=".GuideActivity"
@@ -227,9 +231,14 @@ class BubbleView extends View {
         accent = Prefs.getInt(p, Prefs.ACCENT);
         dialLight = Prefs.getInt(p, Prefs.ADIAL) == 1;
         dialDigits = Prefs.getInt(p, Prefs.ADIGITS) == 1;
+        hstyle = Prefs.getInt(p, Prefs.HSTYLE);
+        mstyle = Prefs.getInt(p, Prefs.MSTYLE);
         dialSmooth = Prefs.getInt(p, Prefs.ASMOOTH) == 1;
         dialBeat = Prefs.getInt(p, Prefs.ABEAT) == 1;
-        dialColor = Math.max(0, Math.min(DIAL_COLORS.length - 1, Prefs.getInt(p, Prefs.ACOLOR)));
+        dialColor = Math.max(0, Math.min(7, Prefs.getInt(p, Prefs.ACOLOR)));
+        dialShadow = Prefs.getInt(p, Prefs.ASHADOW) == 1;
+        int cus = Prefs.getInt(p, Prefs.ACUSTOM);
+        dialCustom = cus == 0 ? 0xFFB69AFF : cus;
         rim = Prefs.getInt(p, Prefs.RIM);
         updateTypeface();
         requestLayout();
@@ -354,6 +363,8 @@ class BubbleView extends View {
      * Draw an analog dial instead of digits. face: 0 Classic, 1 Minimal, 2 Wedge, 3 Ring.
      * kind: 0 clock (hands), 1 countdown (prog = time left), 2 stopwatch (prog = part of the minute).
      */
+    private int hstyle, mstyle;
+
     void setDial(int face, int kind, float prog, float hourDeg, float minDeg, float secDeg,
                  boolean secHand, String t, String l, int rc, boolean hl) {
         analogFace = 1;
@@ -371,13 +382,16 @@ class BubbleView extends View {
         invalidate();
     }
 
+    /** Analog is always a square dial; the Pill stretch only applies to Digital. Pill never wider than the screen. */
     int widthPx() {
-        float f = shape == Prefs.SHAPE_PILL ? 1.7f : 1f;
-        return Math.round(sizeDp * density * f);
+        boolean pill = shape == Prefs.SHAPE_PILL && analogFace == 0;
+        float f = pill ? 1.7f : 1f;
+        int screen = getResources().getDisplayMetrics().widthPixels;
+        return Math.round(Math.min(sizeDp * density * f, screen));
     }
 
     int heightPx() {
-        float f = shape == Prefs.SHAPE_PILL ? 0.7f : 1f;
+        float f = (shape == Prefs.SHAPE_PILL && analogFace == 0) ? 0.7f : 1f;
         return Math.round(sizeDp * density * f);
     }
 
@@ -638,7 +652,29 @@ class BubbleView extends View {
         double rad = Math.toRadians(deg);
         float dx = (float) Math.sin(rad);
         float dy = (float) -Math.cos(rad);
-        c.drawLine(cx - dx * tail, cy - dy * tail, cx + dx * len, cy + dy * len, arc);
+        float x0 = cx - dx * tail, y0 = cy - dy * tail, x1 = cx + dx * len, y1 = cy + dy * len;
+        if (hstyle == 1) {
+            // Baton: wide bar with flat ends.
+            arc.setStrokeCap(Paint.Cap.BUTT);
+            arc.setStrokeWidth(width * 1.5f);
+        } else if (hstyle == 2) {
+            // Classic: thin shaft with a counterweight tail.
+            arc.setStrokeWidth(Math.max(width * 0.6f, density * 1.2f));
+            x0 = cx - dx * tail * 1.6f;
+            y0 = cy - dy * tail * 1.6f;
+        } else if (hstyle == 3) {
+            // Slim: fine line.
+            arc.setStrokeCap(Paint.Cap.BUTT);
+            arc.setStrokeWidth(Math.max(width * 0.45f, density * 1.2f));
+        }
+        c.drawLine(x0, y0, x1, y1, arc);
+        if (hstyle == 0 && width > density * 2f) {
+            // Sword: a light stripe down the middle of the blade.
+            arc.setStrokeWidth(width * 0.3f);
+            arc.setColor(0x66FFFFFF);
+            c.drawLine(cx - dx * tail * 0.5f, cy - dy * tail * 0.5f, cx + dx * len * 0.9f, cy + dy * len * 0.9f, arc);
+        }
+        arc.setStrokeCap(Paint.Cap.ROUND);
     }
 
     // ---------------------------------------------------------------- seven-segment digits
@@ -721,6 +757,10 @@ class BubbleView extends View {
     boolean dialSmooth = false;
     /** Automatic sweep: the seconds hand moves in 8 small steps a second, like a mechanical watch. */
     boolean dialBeat = false;
+    /** Soft shadow under the analog dial. */
+    boolean dialShadow = true;
+    /** Custom analog colour, used when dialColor is 7. */
+    int dialCustom = 0xFFB69AFF;
     /** Analog colour: 0 = the dial's own colour, otherwise an index into DIAL_COLORS. */
     int dialColor = 0;
     static final int[] DIAL_COLORS = {0, 0xFFE5362D, 0xFF2F6FEA, 0xFFF4B740, 0xFF3DDC97, 0xFFB69AFF, 0xFFFFFFFF};
@@ -744,6 +784,7 @@ class BubbleView extends View {
 
     /** kind: 0 clock, 1 countdown, 2 stopwatch, 3 Pomodoro. */
     private int dAccent(int kind) {
+        if (dialColor == 7) return dialCustom;
         if (dialColor > 0) return DIAL_COLORS[dialColor];
         if (kind == 0) return dialLight ? 0xFFE5362D : 0xFF79B8FF;
         if (kind == 2) return dialLight ? 0xFFE5362D : 0xFFFF5B62;
@@ -765,7 +806,8 @@ class BubbleView extends View {
         if (ringColor != 0 && !clock && !stop) acc = ringColor;
         int hA = paused ? 0x70 : 0xFF;
 
-        String key = (int) w + "x" + (int) h + "|" + dialLight + "|" + akind + "|" + aface + "|" + compact + "|" + scaleMin;
+        String key = (int) w + "x" + (int) h + "|" + dialLight + "|" + akind + "|" + aface + "|" + compact + "|" + scaleMin
+                + "|" + dialShadow + "|" + mstyle;
         if (dialCache == null || !key.equals(dialKey)) {
             dialKey = key;
             dialCache = Bitmap.createBitmap((int) w, (int) h, Bitmap.Config.ARGB_8888);
@@ -796,7 +838,7 @@ class BubbleView extends View {
         } else if (stop) {
             // Minutes subdial at the top, then the red second hand.
             float sy = cy - F * 0.42f;
-            hand(c, cx, sy, angMin, F * 0.18f, F * 0.04f, F * 0.02f, withAlpha(dialLight ? 0xFF1B2358 : 0xFFF4B740, hA));
+            if (aface == 0) hand(c, cx, sy, angMin, F * 0.18f, F * 0.04f, F * 0.02f, withAlpha(dialLight ? 0xFF1B2358 : 0xFFF4B740, hA));
             hand(c, cx, cy, frac * 360f, F * 0.84f, F * 0.16f, F * 0.028f, withAlpha(acc, hA));
             fill.setColor(withAlpha(acc, hA));
             c.drawCircle(cx, cy, F * 0.045f, fill);
@@ -816,12 +858,19 @@ class BubbleView extends View {
             dialLine.setColor(dialLight ? 0x33000000 : 0x33FFFFFF);
             c.drawCircle(cx, cy, rr, dialLine);
             fill.setColor(withAlpha(acc, 255));
-            dialTri.rewind();
-            dialTri.moveTo(cx, cy - F * 0.84f);
-            dialTri.lineTo(cx - F * 0.05f, cy - F * 0.97f);
-            dialTri.lineTo(cx + F * 0.05f, cy - F * 0.97f);
-            dialTri.close();
-            c.drawPath(dialTri, fill);
+            if (aface == 1) {
+                dialLine.setStyle(Paint.Style.STROKE);
+                dialLine.setStrokeWidth(F * 0.025f);
+                dialLine.setColor(withAlpha(acc, hA));
+                c.drawCircle(cx, cy, rr, dialLine);
+            } else {
+                dialTri.rewind();
+                dialTri.moveTo(cx, cy - F * 0.84f);
+                dialTri.lineTo(cx - F * 0.05f, cy - F * 0.97f);
+                dialTri.lineTo(cx + F * 0.05f, cy - F * 0.97f);
+                dialTri.close();
+                c.drawPath(dialTri, fill);
+            }
             fill.setColor(dialLight ? 0xFFD8DEE8 : 0xFFE9EDF5);
             c.drawCircle(cx, cy, F * 0.06f, fill);
             if (akind == 3) {
@@ -892,7 +941,7 @@ class BubbleView extends View {
         dialLine.setStrokeWidth(bw);
         dialLine.setShader(new SweepGradient(cx, cy, new int[]{0xFFC9D0DD, 0xFF6B7588, 0xFFE9EDF5,
                 0xFF59627A, 0xFFB7BFCE, 0xFF6B7588, 0xFFC9D0DD}, null));
-        dialLine.setShadowLayer(R * 0.05f, 0f, R * 0.025f, 0x66000000);
+        if (dialShadow) dialLine.setShadowLayer(R * 0.05f, 0f, R * 0.025f, 0x66000000);
         b.drawCircle(cx, cy, R - bw / 2f, dialLine);
         dialLine.clearShadowLayer();
         dialLine.setShader(null);
@@ -928,7 +977,9 @@ class BubbleView extends View {
         dialText.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         dialText.setTextAlign(Paint.Align.CENTER);
         dialText.setColor(ink);
-        if (clock && aface == 1) {
+        if (mstyle == 2) {
+            // No numerals or quarter marks.
+        } else if (clock && aface == 1) {
             dialLine.setStrokeWidth(F * 0.05f);
             dialLine.setColor(dialLight ? 0xFFE5362D : 0xFFE9EDF5);
             for (int q = 0; q < 4; q++) {
@@ -937,6 +988,8 @@ class BubbleView extends View {
                 float dy = (float) -Math.cos(a);
                 b.drawLine(cx + dx * F * 0.66f, cy + dy * F * 0.66f, cx + dx * F * 0.80f, cy + dy * F * 0.80f, dialLine);
             }
+        } else if (mstyle == 1) {
+            // Indices only.
         } else if (clock) {
             dialText.setTextSize(F * (compact ? 0.30f : 0.26f));
             float off = dialText.getTextSize() * 0.36f;
@@ -958,7 +1011,7 @@ class BubbleView extends View {
         }
 
         // Stopwatch minutes subdial.
-        if (stop && !compact) {
+        if (stop && !compact && aface == 0) {
             float sr = F * 0.22f;
             float sy = cy - F * 0.42f;
             fill.setColor(dialLight ? 0xFFF4F1EA : 0xFF101620);
@@ -1749,6 +1802,10 @@ public class FloatingService extends Service {
         if (bubble == null) return;
         wake();
         bubble.applyPrefs(prefs);
+        // Keep the bubble on screen after a size or shape change.
+        android.util.DisplayMetrics sdm = getResources().getDisplayMetrics();
+        bubbleLp.x = Math.max(0, Math.min(bubbleLp.x, sdm.widthPixels - bubble.widthPx()));
+        bubbleLp.y = Math.max(0, Math.min(bubbleLp.y, sdm.heightPixels - bubble.heightPx()));
         try {
             wm.updateViewLayout(bubble, bubbleLp);
         } catch (Exception ignored) {
@@ -2179,7 +2236,10 @@ public class FloatingService extends Service {
                 float hr = (cal.get(Calendar.HOUR) % 12) + min / 60f;
                 pub("", null, -1f, 0, false, false, face, 0, hr * 30f, min * 6f, sec * 6f, clockSec);
                 bubble.setPaused(false);
-                bubble.setDial(face, 0, -1f, hr * 30f, min * 6f, sec * 6f, clockSec, null, null, 0, false);
+                // The time under the centre when "Show time digits" is on.
+                String clockText = String.format(java.util.Locale.US, "%d:%02d",
+                        cal.get(Calendar.HOUR) == 0 ? 12 : cal.get(Calendar.HOUR), cal.get(Calendar.MINUTE));
+                bubble.setDial(face, 0, -1f, hr * 30f, min * 6f, sec * 6f, clockSec, clockText, null, 0, false);
                 return;
             }
             Date date = new Date();
@@ -2578,6 +2638,175 @@ public class GuideActivity extends Activity {
         row.addView(v);
         row.addView(ui.text("  " + what, 16, ui.variant));
         art.addView(row, ui.lp(MATCH, WRAP, 12, 9, 12, 9));
+    }
+}
+FLOATY_EOF
+mkdir -p 'app/src/main/java/com/floaty/timer'
+cat > 'app/src/main/java/com/floaty/timer/PermissionActivity.java' <<'FLOATY_EOF'
+package com.floaty.timer;
+
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/**
+ * One clear screen for the "Display over other apps" permission.
+ * Permission is only trusted when Android reports it (Settings.canDrawOverlays), checked again each time we return.
+ */
+public class PermissionActivity extends Activity {
+    private static final String KEY_ASKED = "asked";
+
+    private boolean asked;
+    private TextView status;
+    private TextView grant;
+    private TextView link;
+    private LinearLayout help;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        asked = b != null && b.getBoolean(KEY_ASKED, false);
+
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(0xFF0B0F16);
+        int pad = dp(20);
+        page.setPadding(pad, dp(28), pad, pad);
+
+        page.addView(text("Let Watch.U float over other apps", 22, 0xFFF0F3FA, true));
+        page.addView(spacer(12));
+        page.addView(text("Watch.U shows the timer bubble on top of your other apps, so you can see the time "
+                + "without opening the app. It is used only for the bubble. Nothing is sent anywhere.", 15, 0xFFC4CAD6, false));
+        page.addView(spacer(20));
+
+        grant = text("Grant permission", 16, 0xFF0B0F16, true);
+        grant.setGravity(Gravity.CENTER);
+        grant.setPadding(dp(16), dp(14), dp(16), dp(14));
+        grant.setBackgroundColor(0xFFB69AFF);
+        grant.setOnClickListener(v -> openOverlaySettings());
+        page.addView(grant, lp());
+
+        status = text("Not turned on yet.", 14, 0xFF8792A6, false);
+        page.addView(spacer(14));
+        page.addView(status);
+
+        link = text("Can't enable it? See instructions", 14, 0xFFB69AFF, false);
+        link.setPadding(0, dp(14), 0, dp(6));
+        link.setOnClickListener(v -> help.setVisibility(help.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        page.addView(link);
+
+        help = new LinearLayout(this);
+        help.setOrientation(LinearLayout.VERTICAL);
+        help.setVisibility(View.GONE);
+        help.addView(text("If the switch is greyed out or says Restricted setting:", 15, 0xFFF0F3FA, true));
+        help.addView(spacer(6));
+        help.addView(text("1. Open Settings, then Apps, then Watch.U (App info).\n"
+                + "2. Tap the three-dot menu at the top right.\n"
+                + "3. Tap Allow restricted settings and confirm.\n"
+                + "4. Come back here and tap Grant permission.", 14, 0xFFC4CAD6, false));
+        help.addView(spacer(14));
+        help.addView(text("If the steps above don't match your phone:", 15, 0xFFF0F3FA, true));
+        help.addView(spacer(6));
+        help.addView(text("Open Settings, then Apps (or Apps and notifications), then Watch.U. Look for "
+                + "Display over other apps, or Other permissions, or Special app access. The names differ "
+                + "between Samsung, Xiaomi and other phones.", 14, 0xFFC4CAD6, false));
+        page.addView(help);
+
+        TextView back = text("Not now", 14, 0xFF8792A6, false);
+        back.setPadding(0, dp(24), 0, 0);
+        back.setOnClickListener(v -> finish());
+        page.addView(back);
+
+        ScrollView sv = new ScrollView(this);
+        sv.setFillViewport(true);
+        sv.addView(page);
+        setContentView(sv);
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean(KEY_ASKED, asked);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Never trust the tap alone: check what Android says now.
+        if (Settings.canDrawOverlays(this)) {
+            status.setText("Permission is on. You're all set.");
+            status.setTextColor(0xFF3DDC97);
+            grant.setVisibility(View.GONE);
+            link.setVisibility(View.GONE);
+            help.setVisibility(View.GONE);
+            handler.postDelayed(() -> {
+                setResult(RESULT_OK);
+                finish();
+            }, 900L);
+        } else if (asked) {
+            status.setText("Still off. Android hasn't turned it on yet.");
+            status.setTextColor(0xFFF4B740);
+            help.setVisibility(View.VISIBLE);
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        handler.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+
+    private void openOverlaySettings() {
+        asked = true;
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (ActivityNotFoundException e) {
+            // Some phones don't have the overlay screen; the app details page is the next best place.
+            try {
+                startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (ActivityNotFoundException ignored) {
+                status.setText("Open Settings, then Apps, then Watch.U, and turn on Display over other apps.");
+                help.setVisibility(View.VISIBLE);
+            }
+        }
+    }
+
+    private TextView text(String s, int sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) t.setTypeface(t.getTypeface(), android.graphics.Typeface.BOLD);
+        return t;
+    }
+
+    private View spacer(int h) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(1, dp(h)));
+        return v;
+    }
+
+    private LinearLayout.LayoutParams lp() {
+        return new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 }
 FLOATY_EOF
@@ -3862,9 +4091,24 @@ public class MainActivity extends Activity {
                         changed(N_STYLE);
                     })), lp(MATCH, WRAP, 0, 0, 0, 10));
             int cs = Prefs.getInt(p, Prefs.AFACE) > 1 ? 0 : Prefs.getInt(p, Prefs.AFACE);
-            styleBox.addView(labelled("Clock style", ui.segmented(new String[]{"Classic", "Minimal"},
+            int fm = Prefs.getInt(p, Prefs.MODE);
+            String[] faceNames = fm == Prefs.MODE_STOPWATCH ? new String[]{"Chronograph", "Racer"}
+                    : fm == Prefs.MODE_POMODORO ? new String[]{"Focus", "Balance"}
+                    : fm == Prefs.MODE_COUNTDOWN ? new String[]{"Countdown", "Mechanical"}
+                    : new String[]{"Classic", "Minimal"};
+            styleBox.addView(labelled("Face", ui.segmented(faceNames,
                     cs, v -> {
                         p.edit().putInt(Prefs.AFACE, v).apply();
+                        changed(N_STYLE);
+                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Hands", ui.segmented(new String[]{"Sword", "Baton", "Classic", "Slim"},
+                    Prefs.getInt(p, Prefs.HSTYLE), v -> {
+                        p.edit().putInt(Prefs.HSTYLE, v).apply();
+                        changed(N_STYLE);
+                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Markers", ui.segmented(new String[]{"Numerals", "Indices", "None"},
+                    Prefs.getInt(p, Prefs.MSTYLE), v -> {
+                        p.edit().putInt(Prefs.MSTYLE, v).apply();
                         changed(N_STYLE);
                     })), lp(MATCH, WRAP, 0, 0, 0, 10));
             styleBox.addView(ui.switchRow("Show time digits", "Time under the centre, pause symbol takes its place",
@@ -3872,7 +4116,14 @@ public class MainActivity extends Activity {
                         p.edit().putInt(Prefs.ADIGITS, on ? 1 : 0).apply();
                         changed(N_STYLE);
                     }), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(analogPresets(), lp(MATCH, WRAP, 0, 0, 0, 10));
             styleBox.addView(labelled("Analog colour", acolorRow()), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Custom colour", customHueBar()), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(ui.switchRow("Dial shadow", "Soft shadow under the dial",
+                    Prefs.getInt(p, Prefs.ASHADOW) == 1, (b, on) -> {
+                        p.edit().putInt(Prefs.ASHADOW, on ? 1 : 0).apply();
+                        changed(N_STYLE);
+                    }), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
 
         // shape
@@ -3910,8 +4161,8 @@ public class MainActivity extends Activity {
                     changed(N_STYLE);
                 })), lp(MATCH, WRAP, 0, 0, 0, 10));
 
-        // ring
-        styleBox.addView(labelled("Progress ring", ui.segmented(new String[]{"Off", "Thin", "Medium", "Thick"},
+        // ring (digital only; the analog dial never draws it)
+        if (!analog0) styleBox.addView(labelled("Progress ring", ui.segmented(new String[]{"Off", "Thin", "Medium", "Thick"},
                 Prefs.getInt(p, Prefs.RING), v -> {
                     p.edit().putInt(Prefs.RING, v).apply();
                     changed(N_STYLE);
@@ -3952,18 +4203,75 @@ public class MainActivity extends Activity {
         styleBox.addView(resetBubble, lp(WRAP, WRAP, 0, 0, 0, 8));
     }
 
+    /** Three ready-made analog looks: each sets the dial and the colour together. */
+    private View analogPresets() {
+        LinearLayout row = ui.horizontal();
+        String[] names = {"Heritage", "Night", "Racer"};
+        int[][] vals = {{1, 3}, {0, 2}, {0, 1}};
+        for (int i = 0; i < names.length; i++) {
+            final int[] v = vals[i];
+            TextView t = new TextView(this);
+            t.setText(names[i]);
+            t.setTextSize(14f);
+            t.setTextColor(0xFFF0F3FA);
+            t.setPadding(dp(14), dp(8), dp(14), dp(8));
+            t.setBackground(ui.rounded(0xFF232B3B, 14));
+            t.setOnClickListener(x -> {
+                p.edit().putInt(Prefs.ADIAL, v[0]).putInt(Prefs.ACOLOR, v[1]).apply();
+                changed(N_STYLE);
+                fillStyle();
+            });
+            row.addView(t, lp(WRAP, WRAP, 0, 0, 10, 0));
+        }
+        return row;
+    }
+
+    /** A hue slider for any colour; it stores the picked colour and selects it as the analog colour. */
+    private View customHueBar() {
+        android.widget.SeekBar sb = new android.widget.SeekBar(this);
+        sb.setMax(359);
+        int cur = Prefs.getInt(p, Prefs.ACUSTOM);
+        float[] hsv = new float[3];
+        if (cur != 0) {
+            android.graphics.Color.colorToHSV(cur, hsv);
+            sb.setProgress(Math.round(hsv[0]));
+        } else {
+            sb.setProgress(260);
+        }
+        sb.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(android.widget.SeekBar s, int v, boolean user) {
+                if (!user) return;
+                int c = android.graphics.Color.HSVToColor(new float[]{v, 0.7f, 1f});
+                p.edit().putInt(Prefs.ACUSTOM, c).putInt(Prefs.ACOLOR, 7).apply();
+            }
+
+            @Override
+            public void onStartTrackingTouch(android.widget.SeekBar s) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(android.widget.SeekBar s) {
+                changed(N_STYLE);
+                fillStyle();
+            }
+        });
+        return sb;
+    }
+
     /** Auto (the dial's own colour) followed by six colours for the analog hands and sector. */
     private View acolorRow() {
         LinearLayout row = ui.horizontal();
         int cur = Prefs.getInt(p, Prefs.ACOLOR);
-        int[] cols = {0xFF8792A6, 0xFFE5362D, 0xFF2F6FEA, 0xFFF4B740, 0xFF3DDC97, 0xFFB69AFF, 0xFFFFFFFF};
+        // Six colours, red first. Index 0 means "the dial's own colour" and has no dot.
+        int[] cols = {0xFFE5362D, 0xFF2F6FEA, 0xFFF4B740, 0xFF3DDC97, 0xFFB69AFF, 0xFFFFFFFF};
         for (int i = 0; i < cols.length; i++) {
-            final int idx = i;
+            final int idx = i + 1;
             View dot = new View(this);
             android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
             gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
             gd.setColor(cols[i]);
-            gd.setStroke(cur == i ? dp(3) : dp(1), cur == i ? ui.primary : 0x55888888);
+            gd.setStroke(cur == idx ? dp(3) : dp(1), cur == idx ? ui.primary : 0x55888888);
             dot.setBackground(gd);
             dot.setOnClickListener(v -> {
                 p.edit().putInt(Prefs.ACOLOR, idx).apply();
@@ -3972,14 +4280,18 @@ public class MainActivity extends Activity {
             });
             row.addView(dot, lp(dp(32), dp(32), 0, 0, 10, 0));
         }
-        return row;
+        // The row scrolls sideways so every colour can be reached on a narrow screen.
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(row);
+        return hs;
     }
 
     /** Puts every bubble look setting back to its default. The bubble colour follows the app colour again. */
     private void resetBubbleStyle(int appColorIndex) {
         SharedPreferences.Editor ed = p.edit();
         String[] keys = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE,
-                Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS, Prefs.RIM, Prefs.ACOLOR};
+                Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS, Prefs.RIM, Prefs.ACOLOR, Prefs.HSTYLE, Prefs.MSTYLE};
         for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
         ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]);
         ed.apply();
@@ -4882,10 +5194,7 @@ public class MainActivity extends Activity {
 
     private void openDesk() {
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Turn on \"Display over other apps\" for Watchu, then come back.",
-                    Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
+            startActivity(new Intent(this, PermissionActivity.class));
             return;
         }
         if (Prefs.getInt(p, Prefs.DESK_NOTICE) == 1) {
@@ -4918,10 +5227,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Turn on \"Display over other apps\" for Watchu, then come back.",
-                    Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
+            startActivity(new Intent(this, PermissionActivity.class));
             return;
         }
         startTimerService(false);
@@ -4929,10 +5235,7 @@ public class MainActivity extends Activity {
 
     private void startTimerService(boolean resume) {
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Turn on \"Display over other apps\" for Watchu, then come back.",
-                    Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
+            startActivity(new Intent(this, PermissionActivity.class));
             return;
         }
         Intent i = new Intent(this, FloatingService.class);
@@ -4998,6 +5301,7 @@ final class Prefs {
     static final String LOOK = "look";
     /** Desk mode: brightness 0 very dim, 1 dim, 2 normal */
     static final String DESK_BRIGHT = "desk_bright";
+    static final String DESK_PCT = "desk_pct";
     static final String DESK_BLACK = "desk_black";
     static final String DESK_MOVE = "desk_move";
     static final String DESK_NOTICE = "desk_notice";
@@ -5012,10 +5316,16 @@ final class Prefs {
     static final String AFACE = "aface";
     static final String ADIAL = "adial";
     static final String ADIGITS = "adigits";
+    /** Hand style: 0 Sword, 1 Baton, 2 Classic, 3 Slim */
+    static final String HSTYLE = "hstyle";
+    /** Marker style: 0 Numerals, 1 Indices, 2 None */
+    static final String MSTYLE = "mstyle";
     static final String ASMOOTH = "asmooth";
     static final String RIM = "rim";
     static final String ABEAT = "abeat";
     static final String ACOLOR = "acolor";
+    static final String ASHADOW = "ashadow";
+    static final String ACUSTOM = "acustom";
     static final String SHAPE = "shape";
     static final String FONT = "font";
     /** 0 off, 1 thin, 2 medium, 3 thick */
@@ -5135,6 +5445,7 @@ final class Prefs {
             case CLOCK_FACE: return FACE_DIGITAL;
             case LOOK: return 0;
             case DESK_BRIGHT: return 1;
+            case DESK_PCT: return 50;
             case DESK_BLACK: return 0;
             case DESK_MOVE: return 0;
             case DESK_NOTICE: return 0;
@@ -5142,10 +5453,14 @@ final class Prefs {
             case AFACE: return 0;
             case ADIAL: return 0;
             case ADIGITS: return 0;
+            case HSTYLE: return 0;
+            case MSTYLE: return 0;
             case ASMOOTH: return 0;
             case RIM: return 0;
             case ABEAT: return 0;
             case ACOLOR: return 0;
+            case ASHADOW: return 1;
+            case ACUSTOM: return 0;
             case SHAPE: return SHAPE_CIRCLE;
             case FONT: return FONT_REGULAR;
             case RING: return 3;
@@ -5746,11 +6061,11 @@ public class SettingsActivity extends Activity {
 
     private void resetSettings() {
         String[] keys = {Prefs.THEME, Prefs.APP_COLOR, Prefs.BUBBLE_MATCH, Prefs.BG, Prefs.BG2, Prefs.BGMODE,
-                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
+                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
                 Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
                 Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
                 Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
-                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.DESK_BRIGHT, Prefs.DESK_BLACK, Prefs.DESK_MOVE,
+                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.DESK_BRIGHT, Prefs.DESK_PCT, Prefs.DESK_NOTICE, Prefs.DESK_BLACK, Prefs.DESK_MOVE,
                 Prefs.ADVANCED};
         SharedPreferences.Editor ed = p.edit();
         for (String k : keys) ed.remove(k);
@@ -6814,6 +7129,7 @@ import android.view.Window;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.util.Map;
@@ -6823,20 +7139,20 @@ import java.util.Map;
  * Tap the clock to pause or resume, hold it to restart, tap the empty space for the buttons.
  */
 public class DeskActivity extends Activity {
-    private static final float[] LEVELS = {0.03f, 0.12f, 0.35f, 0.7f, 1f};
 
     private SharedPreferences p;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private BubbleView bv;
     private LinearLayout bar;
     private TextView toggleBtn;
+    private TextView brightBtn;
+    private FrameLayout brightPop;
     private TextView resetBtn;
     private TextView skipBtn;
     private TextView info;
     private TextView hint;
     private long infoAt;
     private FrameLayout root;
-    private int level;
     private long moveStep = -1L;
     private int lastRw;
     private int lastRh;
@@ -6849,6 +7165,13 @@ public class DeskActivity extends Activity {
         @Override
         public void run() {
             bar.setVisibility(View.GONE);
+        }
+    };
+
+    private final Runnable hidePop = new Runnable() {
+        @Override
+        public void run() {
+            if (brightPop != null) brightPop.setVisibility(View.GONE);
         }
     };
 
@@ -6888,11 +7211,12 @@ public class DeskActivity extends Activity {
         info.setTextSize(18f);
         info.setGravity(Gravity.CENTER);
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        ilp.bottomMargin = dp(28);
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        ilp.topMargin = dp(12);
         ilp.leftMargin = dp(24);
         ilp.rightMargin = dp(24);
         root.addView(info, ilp);
+        info.setVisibility(View.GONE);
 
         // a short reminder of the gestures, gone after a few seconds
         hint = new TextView(this);
@@ -6910,20 +7234,22 @@ public class DeskActivity extends Activity {
         bar.setBackgroundColor(0xCC000000);
         int pad = dp(10);
         bar.setPadding(pad, pad, pad, pad + dp(8));
-        toggleBtn = button("Pause", v -> command(FloatingService.ACTION_TOGGLE));
-        resetBtn = button("Reset", v -> command(FloatingService.ACTION_RESET));
+        toggleBtn = button("\u23F8", v -> command(FloatingService.ACTION_TOGGLE));
+        resetBtn = button("\u21BA", v -> command(FloatingService.ACTION_RESET));
         bar.addView(toggleBtn);
         bar.addView(resetBtn);
-        skipBtn = button("Skip break", v -> command(FloatingService.ACTION_SKIP));
+        skipBtn = button("\u23ED", v -> command(FloatingService.ACTION_SKIP));
         bar.addView(skipBtn);
-        bar.addView(button("Dimmer", v -> bright(-1)));
-        bar.addView(button("Brighter", v -> bright(1)));
-        bar.addView(button("Exit", v -> finish()));
+        brightBtn = button("\u2600", v -> toggleBright());
+        bar.addView(brightBtn);
+        bar.addView(button("\u2715", v -> finish()));
+        buildBrightPop();
         root.addView(bar, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
         bar.setVisibility(View.GONE);
 
         root.setOnClickListener(v -> toggleBar());
+        // Sized to the screen and kept at the centre; the 10-minute shift is handled in show().
         bv.setOnClickListener(v -> {
             if (FloatingService.active && !FloatingService.dClock) {
                 command(FloatingService.ACTION_TOGGLE);
@@ -6940,19 +7266,76 @@ public class DeskActivity extends Activity {
         });
         setContentView(root);
 
-        int pref = Prefs.getInt(p, Prefs.DESK_BRIGHT);
-        level = pref == 0 ? 0 : (pref == 1 ? 1 : 3);
         applyBrightness();
     }
 
     private void toggleBar() {
         if (bar.getVisibility() == View.VISIBLE) {
-            bar.setVisibility(View.GONE);
-            handler.removeCallbacks(hideBar);
+            hideChrome();
         } else {
             bar.setVisibility(View.VISIBLE);
+            info.setVisibility(View.VISIBLE);
             handler.removeCallbacks(hideBar);
             handler.postDelayed(hideBar, 4000L);
+        }
+    }
+
+    private void hideChrome() {
+        bar.setVisibility(View.GONE);
+        info.setVisibility(View.GONE);
+        if (brightPop != null) brightPop.setVisibility(View.GONE);
+        handler.removeCallbacks(hideBar);
+    }
+
+    /** Vertical brightness slider that opens above the sun icon, like the phone's own control. */
+    private void buildBrightPop() {
+        brightPop = new FrameLayout(this);
+        brightPop.setBackgroundColor(0xCC101621);
+        int len = dp(160);
+        int thick = dp(40);
+        int w = thick + dp(8);
+        int h = len + dp(20);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(100);
+        sb.setProgress(Prefs.getInt(p, Prefs.DESK_PCT));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (!user) return;
+                p.edit().putInt(Prefs.DESK_PCT, v).apply();
+                applyBrightness();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {
+                handler.removeCallbacks(hidePop);
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                handler.removeCallbacks(hidePop);
+                handler.postDelayed(hidePop, 1200L);
+            }
+        });
+        // The bar is laid out sideways, then rotated upright around its own centre, which is moved to the middle of the column.
+        brightPop.addView(sb, new FrameLayout.LayoutParams(len, thick));
+        sb.setRotation(-90f);
+        sb.setTranslationX(w / 2f - len / 2f);
+        sb.setTranslationY(h / 2f - thick / 2f);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(w, h, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        plp.bottomMargin = dp(62);
+        brightPop.setVisibility(View.GONE);
+        root.addView(brightPop, plp);
+    }
+
+    private void toggleBright() {
+        if (brightPop.getVisibility() == View.VISIBLE) {
+            brightPop.setVisibility(View.GONE);
+            handler.removeCallbacks(hidePop);
+        } else {
+            brightPop.setVisibility(View.VISIBLE);
+            handler.removeCallbacks(hidePop);
+            handler.postDelayed(hidePop, 3000L);
         }
     }
 
@@ -7003,14 +7386,9 @@ public class DeskActivity extends Activity {
         return t;
     }
 
-    private void bright(int d) {
-        level = Math.max(0, Math.min(LEVELS.length - 1, level + d));
-        applyBrightness();
-    }
-
     private void applyBrightness() {
         WindowManager.LayoutParams lp = getWindow().getAttributes();
-        lp.screenBrightness = LEVELS[level];
+        lp.screenBrightness = Math.max(0.03f, Prefs.getInt(p, Prefs.DESK_PCT) / 100f);
         getWindow().setAttributes(lp);
     }
 
@@ -7079,14 +7457,17 @@ public class DeskActivity extends Activity {
         boolean pill = Prefs.getInt(p, Prefs.SHAPE) == Prefs.SHAPE_PILL;
         float wf = pill ? 1.7f : 1f;
         float hf = pill ? 0.7f : 1f;
-        // The bubble gets the space above the bottom text, so the two never overlap.
-        int infoH = info.getHeight() > 0 ? info.getHeight() : dp(90);
-        reservePx = infoH + dp(28) + dp(20);
-        float availH = hDp - reservePx / dm.density;
+        // Equal space top and bottom keeps the clock dead centre, with room for the top text when it shows.
+        int infoH = info.getHeight();
+        reservePx = Math.max(dp(72), infoH + dp(16));
+        float availH = hDp - 2f * reservePx / dm.density;
         float s = Math.min(Math.max(availH, 60f) * 0.92f / hf, wDp * 0.88f / wf);
         bv.sizeDp = Math.round(Math.max(60f, Math.min(s, 900f)));
         FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) bv.getLayoutParams();
-        if (blp != null) blp.bottomMargin = reservePx;
+        if (blp != null) {
+            blp.topMargin = reservePx;
+            blp.bottomMargin = reservePx;
+        }
         bv.requestLayout();
         bv.invalidate();
     }
@@ -7111,7 +7492,7 @@ public class DeskActivity extends Activity {
         toggleBtn.setVisibility(clock ? View.GONE : View.VISIBLE);
         skipBtn.setVisibility(FloatingService.dBreak ? View.VISIBLE : View.GONE);
         toggleBtn.setText(FloatingService.dPaused || FloatingService.dLabel != null
-                && FloatingService.dLabel.startsWith("TAP") ? "Start" : "Pause");
+                && FloatingService.dLabel.startsWith("TAP") ? "\u25B6" : "\u23F8");
         bv.setPaused(FloatingService.dPaused, FloatingService.dPauseKind);
         int face = FloatingService.dFace;
         if (face >= 0) {
@@ -7145,13 +7526,11 @@ public class DeskActivity extends Activity {
         long step = System.currentTimeMillis() / 600000L;
         if (step != moveStep && rw > 0 && rh > 0) {
             moveStep = step;
-            float[][] spots = {{0, 0}, {-1, -0.6f}, {1, 0.5f}, {-0.6f, 1}, {0.7f, -1}, {1, 1}, {-1, 0.2f}};
-            float[] sp = spots[(int) (step % spots.length)];
-            float roomX = Math.max(0f, rw - cw) / 2f;
-            float roomY = Math.max(0f, rh - reservePx - ch) / 2f;
-            float ax = Math.min(dp(12), roomX);
-            float ay = Math.min(dp(12), roomY);
-            bv.animate().translationX(sp[0] * ax).translationY(sp[1] * ay).setDuration(2500L).start();
+            // Every 10 minutes: a small move up or down, then still again.
+            float[] dy = {0f, -1f, 1f, -0.5f, 0.5f};
+            float roomY = Math.max(0f, (rh - ch) / 2f - dp(8));
+            float ay = Math.min(dp(6), roomY);
+            bv.animate().translationX(0f).translationY(dy[(int) (step % dy.length)] * ay).setDuration(2500L).start();
         }
     }
 }
@@ -8765,15 +9144,23 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 32;
+    static final int VERSION = 34;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Analog: two faces for each mode (Classic or Minimal for the clock, Chronograph or Racer for stopwatch, Focus or Balance for Pomodoro, Countdown or Mechanical for timer).\n\n"
+                    + "\u2022 Hands: Sword, Baton, Classic or Slim.\n\n"
+                    + "\u2022 Markers: Numerals, Indices or None.\n\n"
+                    + "\u2022 Analog colour row can be scrolled sideways.\n\n"
+                    + "\u2022 Desk mode: the clock starts dead centre and only moves slightly up or down every 10 minutes. Tap to show the time at the top and the controls. Brightness is a slider that opens above the sun icon.\n\n"
+                    + "\u2022 Permission: a clear screen for Display over other apps, with step-by-step help if Android blocks it.\n\n"
+                    + "\u2022 Analog: a Custom colour slider, three ready-made looks (Heritage, Night, Racer), a Dial shadow switch, and the time under the centre on the clock when digits are on.\n\n"
+                    + "\u2022 Fixes: the analog dial stays square in Pill shape, the Pill never gets wider than the screen, and Full Reset also clears the Desk reminder.\n\n",
             "\u2022 Analog dials redrawn, like real timers. Clock, Stopwatch, Timer and Pomodoro each have their own dial. Choose Dark or Light under Look.\n\n"
                     + "\u2022 Analog: Clock style Classic or Minimal, Show time digits, and Smooth seconds hand in Advanced (off ticks once a second to save battery).\n\n"
                     + "\u2022 Paused analog: the hands stay put and a small plate with the pause symbol fades over the centre.\n\n"
