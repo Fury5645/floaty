@@ -471,10 +471,12 @@ class BubbleView extends View {
             outline.setColor(0xCCC9D0DD);
             drawShape(c, r, outline, w, h);
         } else if (rim == 2) {
-            outline.setStrokeWidth(4f * density);
+            // Metal sits outward on the bubble's outer edge, clear of the progress ring.
+            outline.setStrokeWidth(3f * density);
             outline.setShader(new SweepGradient(w / 2f, h / 2f, new int[]{0xFFE9EDF5, 0xFF6B7588, 0xFFC9D0DD,
                     0xFF59627A, 0xFFE9EDF5}, null));
-            drawShape(c, r, outline, w, h);
+            corner.set(1.5f * density, 1.5f * density, w - 1.5f * density, h - 1.5f * density);
+            drawShape(c, corner, outline, w, h);
             outline.setShader(null);
         }
         if (rim != 0) {
@@ -521,6 +523,8 @@ class BubbleView extends View {
             float frac = ringW == 1 ? 0.03f : (ringW == 2 ? 0.05f : 0.075f);
             float sw = Math.min(w, h) * frac;
             float pad = sw * 1.5f;
+            // Metal rim sits on the outer edge; keep the ring's outer edge clear of it.
+            if (rim == 2) pad = Math.max(pad, 5f * density + sw / 2f);
             arc.setStrokeWidth(sw);
             r2.set(pad, pad, w - pad, h - pad);
             if (circle) {
