@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.36'
+        versionName '1.38'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -242,10 +242,13 @@ class BubbleView extends View {
         pProg = Prefs.getInt(p, Prefs.PCPROG);
         pBg = Prefs.getInt(p, Prefs.PCBG);
         brandOn = Prefs.getInt(p, Prefs.BRAND) == 1;
-        flipOn = Prefs.getInt(p, Prefs.AFLIP) == 1;
+        flipOn = false;
         flipCard = Prefs.getInt(p, Prefs.FLIPCARD);
         flipFont = Prefs.getInt(p, Prefs.FLIPFONT);
-        digitFlip = Prefs.getInt(p, Prefs.DSTYLE) == 1;
+        digitFlip = Prefs.getInt(p, Prefs.LOOK) == 2;
+        flipDigit = Prefs.getInt(p, Prefs.FLIPDIGIT);
+        flipBg = Prefs.getInt(p, Prefs.FLIPBG);
+        glassOn = Prefs.getInt(p, Prefs.GLASS) == 1;
         styleKey = pDigits + "," + pFace + "," + pHands + "," + pTicks + "," + pBrand + "," + pProg + "," + pBg
                 + "," + flipCard + "," + flipFont + "," + brandOn + "," + flipOn;
         dialSmooth = Prefs.getInt(p, Prefs.ASMOOTH) == 1;
@@ -379,8 +382,18 @@ class BubbleView extends View {
      * kind: 0 clock (hands), 1 countdown (prog = time left), 2 stopwatch (prog = part of the minute).
      */
     private int hstyle, mstyle;
-    private int pDigits, pFace, pHands, pTicks, pBrand, pProg, pBg, flipCard, flipFont, goalPct, goalMin;
-    private boolean brandOn, flipOn, digitFlip;
+    private int pDigits, pFace, pHands, pTicks, pBrand, pProg, pBg, flipCard, flipFont, goalPct, goalMin, flipDigit, flipBg;
+    private boolean brandOn, flipOn, digitFlip, glassOn;
+    private String flipCur, flipOld;
+    private long flipT0;
+    private int glassW, glassH;
+    private Shader glassEdge, glassSheen, glassBand;
+    private final Paint engrave = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path engravePath = new Path();
+    private final PathMeasure engMeasure = new PathMeasure();
+    private static final int[] METAL_COL = {0xFFF1F4FA, 0xFF8791A6, 0xFFDDE2EC, 0xFF8791A6, 0xFFF1F4FA, 0xFF7E889D,
+            0xFFDDE2EC, 0xFF8791A6, 0xFFF1F4FA};
+    private static final float[] METAL_POS = {0f, 0.12f, 0.25f, 0.38f, 0.5f, 0.62f, 0.75f, 0.88f, 1f};
     private SharedPreferences prefsRef;
     private long goalStamp;
     private String styleKey = "";
@@ -507,12 +520,20 @@ class BubbleView extends View {
             drawShape(c, r, outline, w, h);
         } else if (rim == 2) {
             // Metal sits outward on the bubble's outer edge, clear of the progress ring.
-            outline.setStrokeWidth(3f * density);
-            outline.setShader(new SweepGradient(w / 2f, h / 2f, new int[]{0xFFE9EDF5, 0xFF6B7588, 0xFFC9D0DD,
-                    0xFF59627A, 0xFFE9EDF5}, null));
-            corner.set(1.5f * density, 1.5f * density, w - 1.5f * density, h - 1.5f * density);
+            float rw = 4.5f * density;
+            outline.setStrokeWidth(rw);
+            outline.setShader(new SweepGradient(w / 2f, h / 2f, METAL_COL, METAL_POS));
+            corner.set(rw / 2f, rw / 2f, w - rw / 2f, h - rw / 2f);
             drawShape(c, corner, outline, w, h);
             outline.setShader(null);
+            // Fine edges make it read as turned metal: a bright outer line and a dark inner line.
+            outline.setStrokeWidth(Math.max(1f, density * 0.7f));
+            outline.setColor(0x80FFFFFF);
+            corner.set(density * 0.35f, density * 0.35f, w - density * 0.35f, h - density * 0.35f);
+            drawShape(c, corner, outline, w, h);
+            outline.setColor(0x55000000);
+            drawShape(c, r, outline, w, h);
+            if (Math.min(w, h) >= 70f * density) engraveRim(c, w, h);
         }
         if (rim != 0) {
             // A faint glass highlight across the top.
@@ -586,11 +607,21 @@ class BubbleView extends View {
 
         float cyMain = hasLabel ? (pill ? h * 0.43f : h * 0.45f) : h * 0.5f;
         float baseline = cyMain + ms * 0.36f;
-        if (font == Prefs.FONT_MONO) {
+        if (font == Prefs.FONT_MONO && !digitFlip) {
             drawSeven(c, text, w / 2f, cyMain, ms * 0.92f, w * (ringOn ? 0.66f : 0.78f), inkMain);
         } else {
-            if (digitFlip) drawFlip(c, text, w / 2f, cyMain, ms * 0.7f, inkMain);
-            else c.drawText(text, w / 2f, baseline, mainText);
+            if (digitFlip) {
+                if (flipBg != 0) {
+                    fill.setStyle(Paint.Style.FILL);
+                    fill.setColor(flipBg);
+                    c.drawRoundRect(0, 0, w, h, h / 2f, h / 2f, fill);
+                }
+                String ft = flipText(text);
+                drawFlip(c, ft, w / 2f, cyMain, flipSize(ft, ms * 0.7f, w, h, circle, hasLabel, ringOn),
+                        flipDigit != 0 ? flipDigit : inkMain);
+            } else {
+                c.drawText(text, w / 2f, baseline, mainText);
+            }
         }
 
         if (paused && pmIcon > 0.01f) {
@@ -641,7 +672,68 @@ class BubbleView extends View {
                 c.drawRoundRect(ix + bw * 0.3f, iy, ix + bw * 1.3f, iy + bh, bw * 0.3f, bw * 0.3f, fill);
             }
         }
+        if (glassOn) drawGlass(c, w, h);
         if (paused && !reduced) postInvalidateDelayed(33L);
+    }
+
+    /** "watch.U" engraved small into the bottom of the Metal rim: a light edge under a dark cut. */
+    private void engraveRim(Canvas c, float w, float h) {
+        String s = "watch.U";
+        float ts = 4.8f * density;
+        engrave.setStyle(Paint.Style.FILL);
+        engrave.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        engrave.setTextAlign(Paint.Align.LEFT);
+        engrave.setTextSize(ts);
+        engrave.setLetterSpacing(0.1f);
+        float tw = engrave.measureText(s);
+        float cap = ts * 0.72f;
+        float mid = 2.25f * density;
+        float cx = w / 2f;
+        float span = tw + 8f * density;
+        engravePath.rewind();
+        if (shape == Prefs.SHAPE_CIRCLE) {
+            float rad = Math.min(w, h) / 2f - mid + cap / 2f;
+            float sweep = (float) Math.toDegrees(span / rad);
+            sq.set(w / 2f - rad, h / 2f - rad, w / 2f + rad, h / 2f + rad);
+            engravePath.addArc(sq, 90f + sweep / 2f, -sweep);
+        } else {
+            float y = h - mid + cap / 2f;
+            engravePath.moveTo(cx - span / 2f, y);
+            engravePath.lineTo(cx + span / 2f, y);
+        }
+        engMeasure.setPath(engravePath, false);
+        float hOff = Math.max(0f, (engMeasure.getLength() - tw) / 2f);
+        engrave.setColor(0xB3FFFFFF);
+        c.drawTextOnPath(s, engravePath, hOff, Math.max(1f, density * 0.6f), engrave);
+        engrave.setColor(0xD2222B3E);
+        c.drawTextOnPath(s, engravePath, hOff, 0f, engrave);
+    }
+
+    /** Glass over the face: a light top edge, a soft sheen, a diagonal glare and a dark lower edge. */
+    private void drawGlass(Canvas c, float w, float h) {
+        int iw = (int) w;
+        int ih = (int) h;
+        if (glassEdge == null || iw != glassW || ih != glassH) {
+            glassW = iw;
+            glassH = ih;
+            glassEdge = new LinearGradient(0f, 0f, 0f, h, new int[]{0x99FFFFFF, 0x26FFFFFF, 0x00FFFFFF, 0x00000000,
+                    0x30000000}, new float[]{0f, 0.25f, 0.55f, 0.7f, 1f}, Shader.TileMode.CLAMP);
+            glassSheen = new LinearGradient(0f, h * 0.04f, 0f, h * 0.56f, 0x34FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP);
+            glassBand = new LinearGradient(0f, 0f, w * 0.8f, h, new int[]{0x00FFFFFF, 0x00FFFFFF, 0x2AFFFFFF, 0x00FFFFFF,
+                    0x14FFFFFF, 0x00FFFFFF}, new float[]{0f, 0.2f, 0.3f, 0.4f, 0.47f, 0.54f}, Shader.TileMode.CLAMP);
+        }
+        fill.setStyle(Paint.Style.FILL);
+        fill.setShader(glassBand);
+        drawShape(c, r, fill, w, h);
+        fill.setShader(glassSheen);
+        drawShape(c, r, fill, w, h);
+        fill.setShader(null);
+        outline.setShader(glassEdge);
+        outline.setStrokeWidth(1.4f * density);
+        corner.set(r.left + 0.7f * density, r.top + 0.7f * density, r.right - 0.7f * density, r.bottom - 0.7f * density);
+        drawShape(c, corner, outline, w, h);
+        outline.setShader(null);
+        outline.setStrokeWidth(density);
     }
 
     /** A rounded rectangle path that starts at the top middle and runs clockwise. */
@@ -721,6 +813,58 @@ class BubbleView extends View {
                 Math.round(android.graphics.Color.blue(col) * k));
     }
 
+    private boolean clockMode() {
+        return prefsRef != null && Prefs.getInt(prefsRef, Prefs.MODE) == Prefs.MODE_CLOCK;
+    }
+
+    /** Flip clock shows hours and minutes only when the mode is the clock. */
+    private String flipText(String t) {
+        if (clockMode()) {
+            int n = t.length() - t.replace(":", "").length();
+            if (n == 2) return t.substring(0, t.lastIndexOf(':'));
+        }
+        return t;
+    }
+
+    /** Card size for the Flip look: as large as the bubble allows, never smaller than the old size. */
+    private float flipSize(String t, float base, float w, float h, boolean circle, boolean hasLabel, boolean ringOn) {
+        float units = 0f;
+        for (int i = 0; i < t.length(); i++) units += (Character.isDigit(t.charAt(i)) ? 0.66f : 0.42f) + 0.08f;
+        units -= 0.08f;
+        if (units <= 0f) return base;
+        float availW = w * (circle ? (ringOn ? 0.58f : 0.70f) : (ringOn ? 0.66f : 0.80f));
+        float availH = h * (circle ? 0.34f : (hasLabel ? 0.46f : (ringOn ? 0.52f : 0.62f)));
+        return Math.max(base, Math.min(availW / units, availH / 1.25f));
+    }
+
+    /** One half of a card (top or bottom) with its digit; sy squashes it toward the middle seam, dark shades it. */
+    private void flipHalf(Canvas c, char d, float x, float cy, float cw, float ch, float size, int card,
+                          boolean upper, float sy, float dark) {
+        c.save();
+        c.translate(0f, cy);
+        c.scale(1f, Math.max(0.001f, sy));
+        c.translate(0f, -cy);
+        if (upper) c.clipRect(x, cy - ch / 2f, x + cw, cy);
+        else c.clipRect(x, cy, x + cw, cy + ch / 2f);
+        sq.set(x, cy - ch / 2f, x + cw, cy + ch / 2f);
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(dark > 0.01f ? shade(card, 1f - dark) : card);
+        c.drawRoundRect(sq, cw * 0.12f, cw * 0.12f, fill);
+        c.drawText(String.valueOf(d), x + cw / 2f, cy + size * 0.36f, dialText);
+        c.restore();
+    }
+
+    /** The card turn: the top flap falls over the seam, then the new bottom flap lands. */
+    private void flipTurn(Canvas c, char oldC, char newC, float x, float cy, float cw, float ch, float size, int card,
+                          float prog) {
+        float e = prog * prog * (3f - 2f * prog);
+        float s = (float) Math.cos(e * Math.PI);
+        flipHalf(c, newC, x, cy, cw, ch, size, card, true, 1f, 0f);
+        flipHalf(c, oldC, x, cy, cw, ch, size, card, false, 1f, 0f);
+        if (s > 0.01f) flipHalf(c, oldC, x, cy, cw, ch, size, card, true, s, 0.45f * (1f - s));
+        else if (s < -0.01f) flipHalf(c, newC, x, cy, cw, ch, size, card, false, -s, 0.45f * (1f + s));
+    }
+
     /** Split-flap digits: each digit sits on a card with a line across the middle. */
     private void drawFlip(Canvas c, String t, float cx, float cy, float size, int ink) {
         float cw = size * 0.66f, ch = size * 1.25f, gap = size * 0.08f;
@@ -729,22 +873,65 @@ class BubbleView extends View {
         total -= gap;
         float x = cx - total / 2f;
         int card = flipCard != 0 ? flipCard : (dialLight ? 0xFFFFFDF8 : 0xFF1F2839);
-        Typeface tf = flipFont == 0 ? Typeface.create("sans-serif-light", Typeface.NORMAL)
+        Typeface tf = flipFont == 3 ? Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)
+                : flipFont == 0 ? Typeface.create("sans-serif-light", Typeface.NORMAL)
                 : (flipFont == 2 ? Typeface.create("sans-serif", Typeface.BOLD) : Typeface.create("sans-serif", Typeface.NORMAL));
         dialText.setTypeface(tf);
         dialText.setTextAlign(Paint.Align.CENTER);
         dialText.setTextSize(size);
         dialText.setColor(ink);
+
+        // Card turn: only the hour and minute cards turn. The seconds of a timer or stopwatch change at once.
+        long now = SystemClock.uptimeMillis();
+        if (!t.equals(flipCur)) {
+            flipOld = (!reduced && flipCur != null && flipCur.length() == t.length()) ? flipCur : null;
+            flipCur = t;
+            flipT0 = now;
+        }
+        float prog = 1f;
+        boolean[] turning = null;
+        if (flipOld != null) {
+            prog = Math.min(1f, (now - flipT0) / 420f);
+            if (prog < 1f) {
+                int groups = 1;
+                for (int i = 0; i < t.length(); i++) if (t.charAt(i) == ':') groups++;
+                boolean clockM = clockMode();
+                int colons = 0;
+                boolean any = false;
+                boolean[] flags = new boolean[t.length()];
+                for (int i = 0; i < t.length(); i++) {
+                    char a0 = t.charAt(i);
+                    if (a0 == ':') colons++;
+                    boolean grp = clockM || groups == 1 || colons < groups - 1;
+                    if (grp && Character.isDigit(a0) && Character.isDigit(flipOld.charAt(i)) && a0 != flipOld.charAt(i)) {
+                        flags[i] = true;
+                        any = true;
+                    }
+                }
+                if (any) turning = flags;
+            }
+            if (turning == null) flipOld = null;
+            else postInvalidateOnAnimation();
+        }
+
         for (int i = 0; i < t.length(); i++) {
             char ch0 = t.charAt(i);
             if (Character.isDigit(ch0)) {
-                sq.set(x, cy - ch / 2f, x + cw, cy + ch / 2f);
-                fill.setStyle(Paint.Style.FILL);
-                fill.setColor(card);
-                c.drawRoundRect(sq, cw * 0.12f, cw * 0.12f, fill);
-                fill.setColor(0x99000000);
-                c.drawRect(x, cy - Math.max(0.5f, ch * 0.012f), x + cw, cy + Math.max(0.5f, ch * 0.012f), fill);
-                c.drawText(String.valueOf(ch0), x + cw / 2f, cy + size * 0.36f, dialText);
+                float seam = Math.max(0.5f, ch * 0.012f);
+                if (turning != null && turning[i]) {
+                    flipTurn(c, flipOld.charAt(i), ch0, x, cy, cw, ch, size, card, prog);
+                    fill.setStyle(Paint.Style.FILL);
+                    fill.setColor(0x99000000);
+                    c.drawRect(x, cy - seam, x + cw, cy + seam, fill);
+                } else {
+                    sq.set(x, cy - ch / 2f, x + cw, cy + ch / 2f);
+                    fill.setStyle(Paint.Style.FILL);
+                    fill.setColor(card);
+                    c.drawRoundRect(sq, cw * 0.12f, cw * 0.12f, fill);
+                    fill.setColor(0x99000000);
+                    c.drawRect(x, cy - seam, x + cw, cy + seam, fill);
+                    c.drawText(String.valueOf(ch0), x + cw / 2f, cy + size * 0.36f, dialText);
+                }
                 x += cw + gap;
             } else {
                 c.drawText(String.valueOf(ch0), x + size * 0.21f, cy + size * 0.36f, dialText);
@@ -985,6 +1172,14 @@ class BubbleView extends View {
                 dialTri.close();
                 c.drawPath(dialTri, fill);
             }
+            if (brandOn && !compact) {
+                // Timer and Pomodoro: the live disc would hide a cached mark, so it is drawn here, under the hub.
+                dialText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                dialText.setTextAlign(Paint.Align.CENTER);
+                dialText.setColor(pBrand != 0 ? pBrand : withAlpha(ink, 0xB8));
+                dialText.setTextSize(F * 0.085f);
+                c.drawText("watch.U", cx, cy - F * 0.26f, dialText);
+            }
             fill.setColor(dialLight ? 0xFFD8DEE8 : 0xFFE9EDF5);
             c.drawCircle(cx, cy, F * 0.06f, fill);
             if (akind == 3) {
@@ -1074,7 +1269,7 @@ class BubbleView extends View {
         fill.setColor(akind == 3 ? 0x40FFFFFF : 0x1AFFFFFF);
         sq.set(cx - F * 0.9f, cy - F * 0.95f, cx + F * 0.9f, cy + F * 0.25f);
         b.drawOval(sq, fill);
-        if (brandOn && !compact) {
+        if (brandOn && !compact && (clock || stop)) {
             dialText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             dialText.setTextAlign(Paint.Align.CENTER);
             dialText.setColor(pBrand != 0 ? pBrand : majorCol);
@@ -3780,7 +3975,7 @@ public class MainActivity extends Activity {
                 card.addView(note);
             }
         } else {
-            if (Prefs.getInt(p, Prefs.LOOK) == 0) {
+            if (Prefs.getInt(p, Prefs.LOOK) != 1) {
                 card.addView(ui.switchRow("24-hour clock", null, Prefs.getInt(p, Prefs.CLOCK_24) == 1,
                         (b, on) -> {
                             p.edit().putInt(Prefs.CLOCK_24, on ? 1 : 0).apply();
@@ -4185,7 +4380,7 @@ public class MainActivity extends Activity {
                 ui.variant), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         final boolean analog0 = Prefs.getInt(p, Prefs.LOOK) == 1;
-        if (!analog0) {
+        if (Prefs.getInt(p, Prefs.LOOK) == 0) {
         // themes
         styleBox.addView(ui.medium("Themes", 14, ui.variant), lp(MATCH, WRAP, 0, 4, 0, 6));
         HorizontalScrollView hs = new HorizontalScrollView(this);
@@ -4202,13 +4397,23 @@ public class MainActivity extends Activity {
         }
         // look: digital or analog
         final boolean analog = Prefs.getInt(p, Prefs.LOOK) == 1;
-        styleBox.addView(labelled("Look", ui.segmented(new String[]{"Digital", "Analog"}, analog ? 1 : 0, v -> {
+        styleBox.addView(labelled("Look", ui.segmented(new String[]{"Digital", "Analog", "Flip"}, Prefs.getInt(p, Prefs.LOOK), v -> {
             p.edit().putInt(Prefs.LOOK, v).apply();
             moreStyle = false;
             fillStyle();
             fillTimer();
             changed(N_STYLE);
         })), lp(MATCH, WRAP, 0, 0, 0, 10));
+
+        // flip clock: its own font and colours
+        if (Prefs.getInt(p, Prefs.LOOK) == 2) {
+            styleBox.addView(labelled("Font", ui.segmented(new String[]{"Thin", "Regular", "Bold", "Digital"},
+                    Prefs.getInt(p, Prefs.FLIPFONT), v -> {
+                        p.edit().putInt(Prefs.FLIPFONT, v).apply();
+                        changed(N_STYLE);
+                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Colours", partColours(FLIP_NAMES, FLIP_KEYS, true)), lp(MATCH, WRAP, 0, 0, 0, 10));
+        }
 
         // analog dial options, shown only while Analog is on
         if (analog) {
@@ -4276,20 +4481,10 @@ public class MainActivity extends Activity {
                         p.edit().putInt(Prefs.BRAND, on ? 1 : 0).apply();
                         changed(N_STYLE);
                     }), lp(MATCH, WRAP, 0, 0, 0, 10));
-            styleBox.addView(ui.switchRow("Flip digits", "Time under the centre as flip cards",
-                    Prefs.getInt(p, Prefs.AFLIP) == 1, (b, on) -> {
-                        p.edit().putInt(Prefs.AFLIP, on ? 1 : 0).apply();
-                        changed(N_STYLE);
-                    }), lp(MATCH, WRAP, 0, 0, 0, 10));
-            styleBox.addView(labelled("Flip text", ui.segmented(new String[]{"Thin", "Regular", "Bold"},
-                    Prefs.getInt(p, Prefs.FLIPFONT), v -> {
-                        p.edit().putInt(Prefs.FLIPFONT, v).apply();
-                        changed(N_STYLE);
-                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
-            styleBox.addView(labelled("Part colours", partColours()), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Part colours", partColours(PART_NAMES, PART_KEYS, false)), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
         // font
-        if (!analog) {
+        if (Prefs.getInt(p, Prefs.LOOK) == 0) {
         Typeface[] faces = {
                 Typeface.create("sans-serif-light", Typeface.NORMAL),
                 Typeface.create("sans-serif", Typeface.NORMAL),
@@ -4300,11 +4495,6 @@ public class MainActivity extends Activity {
                     p.edit().putInt(Prefs.FONT, v).apply();
                     changed(N_STYLE);
                 })), lp(MATCH, WRAP, 0, 0, 0, 10));
-        styleBox.addView(labelled("Digit style", ui.segmented(new String[]{"Plain", "Flip"},
-                Prefs.getInt(p, Prefs.DSTYLE), v -> {
-                    p.edit().putInt(Prefs.DSTYLE, v).apply();
-                    changed(N_STYLE);
-                })), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
 
         // rim, digital only
@@ -4313,6 +4503,13 @@ public class MainActivity extends Activity {
                     p.edit().putInt(Prefs.RIM, v).apply();
                     changed(N_STYLE);
                 })), lp(MATCH, WRAP, 0, 0, 0, 10));
+
+        // glass shine, digital and flip
+        if (!analog0) styleBox.addView(ui.switchRow("Glass", "Realistic glass shine on top",
+                Prefs.getInt(p, Prefs.GLASS) == 1, (b, on) -> {
+                    p.edit().putInt(Prefs.GLASS, on ? 1 : 0).apply();
+                    changed(N_STYLE);
+                }), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         // ring (digital only; the analog dial never draws it)
         if (!analog0) styleBox.addView(labelled("Progress ring", ui.segmented(new String[]{"Off", "Thin", "Medium", "Thick"},
@@ -4364,15 +4561,21 @@ public class MainActivity extends Activity {
             0xFFFFFFFF, 0xFF000000, 0xFF1F2839};
     private int colPart = 0;
 
+    private static final String[] FLIP_NAMES = {"Card", "Digits", "Background"};
+    private static final String[] FLIP_KEYS = {Prefs.FLIPCARD, Prefs.FLIPDIGIT, Prefs.FLIPBG};
+    private int flipPart = 0;
+
     /** Pick a part, then its colour: Auto, a palette colour, or the rainbow bar. */
-    private View partColours() {
+    private View partColours(String[] names, String[] keys, boolean flip) {
         LinearLayout col = ui.vertical();
+        int selIdx = flip ? flipPart : colPart;
         LinearLayout chips = ui.horizontal();
-        for (int i = 0; i < PART_NAMES.length; i++) {
+        for (int i = 0; i < names.length; i++) {
             final int idx = i;
-            TextView t = ui.chip(PART_NAMES[i], colPart == i, true);
+            TextView t = ui.chip(names[i], selIdx == i, true);
             t.setOnClickListener(v -> {
-                colPart = idx;
+                if (flip) flipPart = idx;
+                else colPart = idx;
                 fillStyle();
             });
             chips.addView(t, lp(WRAP, WRAP, 0, 0, 8, 0));
@@ -4382,7 +4585,7 @@ public class MainActivity extends Activity {
         hs.addView(chips);
         col.addView(hs, lp(MATCH, WRAP, 0, 0, 0, 10));
 
-        final String key = PART_KEYS[colPart];
+        final String key = keys[selIdx];
         int cur = Prefs.getInt(p, key);
         LinearLayout row = ui.horizontal();
         TextView auto = ui.chip("Auto", cur == 0, true);
@@ -4666,7 +4869,7 @@ public class MainActivity extends Activity {
         String[] keys = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE,
                 Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS, Prefs.RIM, Prefs.ACOLOR, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT,
             Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG,
-            Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE};
+            Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS};
         for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
         ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]).putString(Prefs.SLOOKS, "");
         ed.apply();
@@ -5717,6 +5920,11 @@ final class Prefs {
     static final String FLIPFONT = "flipfont";
     /** Digital digit style: 0 Plain, 1 Flip. */
     static final String DSTYLE = "dstyle";
+    /** Flip page digit colour and background (0 = automatic). */
+    static final String FLIPDIGIT = "flipdigit";
+    static final String FLIPBG = "flipbg";
+    /** Digital and Flip: realistic glass shine on top (0 off, 1 on). */
+    static final String GLASS = "glass";
     /** Marker style: 0 Numerals, 1 Indices, 2 None */
     static final String MSTYLE = "mstyle";
     static final String ASMOOTH = "asmooth";
@@ -6466,7 +6674,7 @@ public class SettingsActivity extends Activity {
 
     private void resetSettings() {
         String[] keys = {Prefs.THEME, Prefs.APP_COLOR, Prefs.BUBBLE_MATCH, Prefs.BG, Prefs.BG2, Prefs.BGMODE,
-                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT, Prefs.SLOOKS, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG, Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
+                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT, Prefs.SLOOKS, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG, Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
                 Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
                 Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
                 Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
@@ -9549,16 +9757,21 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 36;
+    static final int VERSION = 38;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
-            "\u2022 Analog: hands are now Baton, Spade, Dauphine and Pencil. Pomodoro has no hands.\n\n"
+            "\u2022 Glass: a new switch in Style (Digital and Flip) adds a realistic glass shine on top.\n\n"
+                    + "\u2022 Metal rim: richer brushed look, with watch.U engraved in the rim.\n\n"
+                    + "\u2022 Flip: the hour and minute cards now turn like real flip cards, and the cards are bigger, which suits Desk mode.\n\n"
+                    + "\u2022 Analog Timer and Pomodoro: the watch.U mark is now visible on the face.\n\n",
+            "\u2022 Flip is now its own Look, next to Digital and Analog. It shows hours and minutes on flip cards, with Thin, Regular, Bold or Digital text and its own colours.\n\n"
+                    + "\u2022 Analog: hands are now Baton, Spade, Dauphine and Pencil. Pomodoro has no hands.\n\n"
                     + "\u2022 Analog: Markers None hides the ticks too.\n\n"
                     + "\u2022 Analog: Pomodoro shows a glass shine. Part colours (face, hands, digits, ticks, brand, progress, background, flip card) are under Advanced.\n\n"
                     + "\u2022 Analog: a small watch.U mark on the dial (switch under Advanced).\n\n"
