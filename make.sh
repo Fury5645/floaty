@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.39'
+        versionName '1.40'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -394,6 +394,10 @@ class BubbleView extends View {
     private final PathMeasure engMeasure = new PathMeasure();
     private static final int[] METAL_COL = {0xFFF1F4FA, 0xFF8791A6, 0xFFDDE2EC, 0xFF8791A6, 0xFFF1F4FA, 0xFF7E889D,
             0xFFDDE2EC, 0xFF8791A6, 0xFFF1F4FA};
+    private static final int[] GOLD_COL = {0xFFF7E7A8, 0xFFB8862B, 0xFFF2D98A, 0xFFA8741F, 0xFFF7E7A8, 0xFF9C6A18,
+            0xFFF2D98A, 0xFFB8862B, 0xFFF7E7A8};
+    private static final int[] SILVER_COL = {0xFFFFFFFF, 0xFF9EA6B4, 0xFFF4F6FA, 0xFF8C94A3, 0xFFFFFFFF, 0xFF8C94A3,
+            0xFFF4F6FA, 0xFF9EA6B4, 0xFFFFFFFF};
     private static final float[] METAL_POS = {0f, 0.12f, 0.25f, 0.38f, 0.5f, 0.62f, 0.75f, 0.88f, 1f};
     private SharedPreferences prefsRef;
     private long goalStamp;
@@ -494,8 +498,8 @@ class BubbleView extends View {
         int accentC = ringColor != 0 ? ringColor : accent;
         if (highlight) accentC = bg;
 
-        float rimW = rim == 2 ? Math.max(6f * density, Math.min(w, h) * 0.05f) : 0f;
-        float inset = rim == 0 ? density : (rim == 2 ? rimW - 0.5f * density : 4f * density);
+        float rimW = rim >= 2 ? Math.max(6f * density, Math.min(w, h) * 0.05f) : 0f;
+        float inset = rim == 0 ? density : (rim >= 2 ? rimW - 0.5f * density : 4f * density);
         r.set(inset, inset, w - inset, h - inset);
         fill.setColor(withAlpha(body, a));
         boolean gradient = !highlight && bgMode != Prefs.BGMODE_SOLID;
@@ -503,7 +507,7 @@ class BubbleView extends View {
             int g1 = bg;
             int g2 = bg2;
             if (bgMode == Prefs.BGMODE_ANIM) {
-                float hue = (SystemClock.uptimeMillis() % 24000L) / 24000f * 360f;
+                float hue = (SystemClock.uptimeMillis() % 12000L) / 12000f * 360f;
                 boolean lightText = luminance(fg) > 0.5f;
                 float sat = lightText ? 0.65f : 0.35f;
                 float val = lightText ? 0.45f : 0.97f;
@@ -524,11 +528,11 @@ class BubbleView extends View {
             outline.setStrokeWidth(2f * density);
             outline.setColor(0xCCC9D0DD);
             drawShape(c, r, outline, w, h);
-        } else if (rim == 2) {
-            // Metal sits outward on the bubble's outer edge, clear of the progress ring.
+        } else if (rim >= 2) {
+            // Metal, Gold and Silver sit outward on the bubble's outer edge, clear of the progress ring.
             float rw = rimW;
             outline.setStrokeWidth(rw);
-            outline.setShader(new SweepGradient(w / 2f, h / 2f, METAL_COL, METAL_POS));
+            outline.setShader(new SweepGradient(w / 2f, h / 2f, rim == 3 ? GOLD_COL : (rim == 4 ? SILVER_COL : METAL_COL), METAL_POS));
             corner.set(rw / 2f, rw / 2f, w - rw / 2f, h - rw / 2f);
             drawShape(c, corner, outline, w, h);
             outline.setShader(null);
@@ -586,7 +590,7 @@ class BubbleView extends View {
             float sw = Math.min(w, h) * frac;
             float pad = sw * 1.5f;
             // Metal rim sits on the outer edge; keep the ring's outer edge clear of it.
-            if (rim == 2) pad = Math.max(pad, rimW + 0.5f * density + sw / 2f);
+            if (rim >= 2) pad = Math.max(pad, rimW + 0.5f * density + sw / 2f);
             arc.setStrokeWidth(sw);
             r2.set(pad, pad, w - pad, h - pad);
             if (circle) {
@@ -2236,7 +2240,8 @@ public class FloatingService extends Service {
                         }
                     }
                     if (moved) {
-                        bubbleLp.x = (int) (startX + dx);
+                        int maxX = getResources().getDisplayMetrics().widthPixels - bubble.getWidth();
+                        bubbleLp.x = Math.max(0, Math.min((int) (startX + dx), Math.max(0, maxX)));
                         bubbleLp.y = (int) (startY + dy);
                         try {
                             wm.updateViewLayout(bubble, bubbleLp);
@@ -3810,17 +3815,18 @@ public class MainActivity extends Activity {
         String name = p.getString(Prefs.USER_NAME, "");
 
         // greeting
-        addHome(ui.medium(Greeting.line(name, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.DAY_OF_WEEK),
-                now.get(Calendar.DAY_OF_YEAR), today, goalSec, streak), 24, ui.onSurface),
-                lp(MATCH, WRAP, 2, 6, 2, 0), 0);
+        TextView greet = ui.medium(Greeting.line(name, now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.DAY_OF_WEEK),
+                now.get(Calendar.DAY_OF_YEAR), today, goalSec, streak), 30, ui.onSurface);
+        greet.setTypeface(Typeface.DEFAULT_BOLD);
+        addHome(greet, lp(MATCH, WRAP, 2, 10, 2, 2), 0);
         addHome(ui.text(new SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(now.getTime()), 14,
-                ui.variant), lp(MATCH, WRAP, 2, 2, 2, 14), 0);
+                ui.variant), lp(MATCH, WRAP, 2, 2, 2, 20), 0);
         if (Prefs.getInt(p, Prefs.NAME_ASKED) == 0) addHome(nameCard(), lp(MATCH, WRAP, 0, 0, 0, 12), 0);
 
         // today
         LinearLayout tc = ui.vertical();
         tc.setBackground(ui.outlined(ui.container, ui.line, 20));
-        tc.setPadding(dp(16), dp(16), dp(16), dp(14));
+        tc.setPadding(dp(20), dp(20), dp(20), dp(18));
         LinearLayout row = ui.horizontal();
         row.setGravity(Gravity.CENTER_VERTICAL);
         RingView ring = new RingView(this);
@@ -4559,6 +4565,9 @@ public class MainActivity extends Activity {
 
         // bubble section
         styleBox.addView(ui.section("Bubble"), lp(MATCH, WRAP, 0, 4, 0, 2));
+        TextView bubbleTitle = ui.medium("Bubble", 24, ui.onSurface);
+        bubbleTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        styleBox.addView(bubbleTitle, lp(MATCH, WRAP, 0, 0, 0, 4));
         styleBox.addView(ui.text("How the floating timer looks. The preview above changes as you do.", 13,
                 ui.variant), lp(MATCH, WRAP, 0, 0, 0, 10));
 
@@ -4622,6 +4631,20 @@ public class MainActivity extends Activity {
         // shape
         if (!analog0) styleBox.addView(labelled("Shape", shapeSegment()), lp(MATCH, WRAP, 0, 0, 0, 10));
 
+        // font
+        if (Prefs.getInt(p, Prefs.LOOK) == 0) {
+        Typeface[] faces = {
+                Typeface.create("sans-serif-light", Typeface.NORMAL),
+                Typeface.create("sans-serif", Typeface.NORMAL),
+                Typeface.create("sans-serif", Typeface.BOLD),
+                Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)};
+        styleBox.addView(labelled("Font", ui.segmented(new String[]{"Thin", "Regular", "Bold", "Digital"},
+                faces, Prefs.getInt(p, Prefs.FONT), v -> {
+                    p.edit().putInt(Prefs.FONT, v).apply();
+                    changed(N_STYLE);
+                })), lp(MATCH, WRAP, 0, 0, 0, 10));
+        }
+
         styleBox.addView(slider("Size", Prefs.SIZE, 60, 240, "dp"), lp(MATCH, WRAP, 0, 0, 0, 2));
         if (!analog0) styleBox.addView(slider("See-through", Prefs.OPACITY, 30, 100, "%"), lp(MATCH, WRAP, 0, 0, 0, 8));
 
@@ -4663,22 +4686,8 @@ public class MainActivity extends Activity {
                     }), lp(MATCH, WRAP, 0, 0, 0, 10));
             styleBox.addView(labelled("Part colours", partColours(PART_NAMES, PART_KEYS, false)), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
-        // font
-        if (Prefs.getInt(p, Prefs.LOOK) == 0) {
-        Typeface[] faces = {
-                Typeface.create("sans-serif-light", Typeface.NORMAL),
-                Typeface.create("sans-serif", Typeface.NORMAL),
-                Typeface.create("sans-serif", Typeface.BOLD),
-                Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)};
-        styleBox.addView(labelled("Font", ui.segmented(new String[]{"Thin", "Regular", "Bold", "Digital"},
-                faces, Prefs.getInt(p, Prefs.FONT), v -> {
-                    p.edit().putInt(Prefs.FONT, v).apply();
-                    changed(N_STYLE);
-                })), lp(MATCH, WRAP, 0, 0, 0, 10));
-        }
-
         // rim, digital only
-        if (!analog0) styleBox.addView(labelled("Rim", ui.segmented(new String[]{"Off", "Thin", "Metal"},
+        if (!analog0) styleBox.addView(labelled("Rim", ui.segmented(new String[]{"Off", "Thin", "Metal", "Gold", "Silver"},
                 Prefs.getInt(p, Prefs.RIM), v -> {
                     p.edit().putInt(Prefs.RIM, v).apply();
                     changed(N_STYLE);
@@ -4692,7 +4701,7 @@ public class MainActivity extends Activity {
                 })), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         // fill
-        if (!analog0) styleBox.addView(labelled("Background", ui.segmented(new String[]{"Solid", "Gradient", "Animated"},
+        if (!analog0) styleBox.addView(labelled("Background", ui.segmented(new String[]{"Solid", "Gradient", "Moving gradient"},
                 Prefs.getInt(p, Prefs.BGMODE), v -> {
                     p.edit().putInt(Prefs.BGMODE, v).apply();
                     if (v != Prefs.BGMODE_GRADIENT && colorTarget == 1) colorTarget = 0;
@@ -5091,7 +5100,7 @@ public class MainActivity extends Activity {
                 Prefs.OPACITY, Prefs.RIM};
         SharedPreferences.Editor ed = p.edit();
         for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
-        if (look == 0) ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[curApp]);
+        if (look == 0) ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[Math.max(0, Math.min(Ui.APP_COLORS.length - 1, Prefs.getInt(p, Prefs.APP_COLOR)))]);
         ed.apply();
         colorTarget = 0;
         customOpen = false;
@@ -6771,9 +6780,8 @@ public class SettingsActivity extends Activity {
         head(box, "The full screen clock for your table. The screen is pure black, and the clock drifts a few "
                 + "pixels now and then to protect it.", null, 12);
         LinearLayout c = card(box);
-        c.addView(ui.text("Brightness", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
-        c.addView(ui.segmented(new String[]{"Very dim", "Dim", "Normal"}, Prefs.getInt(p, Prefs.DESK_BRIGHT),
-                v -> p.edit().putInt(Prefs.DESK_BRIGHT, v).apply()), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
+        c.addView(ui.text("Brightness is set with the slider inside Desk mode (tap the screen to show it).", 14,
+                ui.variant), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
     }
     private void pageAdvanced(LinearLayout box) {
         head(box, "Analog look", "Only used when Look is Analog.", 12);
@@ -10010,15 +10018,20 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 39;
+    static final int VERSION = 40;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Digital: new Gold and Silver rims next to Metal, all with the watch.U engraving.\n\n"
+                    + "\u2022 Digital: the Animated background is now Moving gradient, and it moves faster.\n\n"
+                    + "\u2022 Digital: the Font option is on the main Style page.\n\n"
+                    + "\u2022 Home: a bigger, bolder greeting and more space in the Today card. Style has a bold Bubble heading.\n\n"
+                    + "\u2022 The bubble can no longer be dragged off the sides of the screen. The unused Desk brightness setting is removed (use the slider in Desk mode).\n\n",
             "\u2022 Flip is now just two big cards (hours and minutes) with a colon between them, like a real flip clock. No bubble, rim or ring. In Desk mode it fills the screen.\n\n"
                     + "\u2022 Analog: eight presets on the main page (Bauhaus, Railway, Studio, Pilot, Chrono, Focus, Heritage, Night). Saved looks keep their colours too.\n\n"
                     + "\u2022 Analog: thinner, finer hands. Timer and Pomodoro now have a real hand. The clock shows all numbers 1 to 12, and Minimal is clearly different from Classic.\n\n"
