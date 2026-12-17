@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.41'
+        versionName '1.42'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -248,6 +248,9 @@ class BubbleView extends View {
         digitFlip = Prefs.getInt(p, Prefs.LOOK) == 2;
         flipDigit = Prefs.getInt(p, Prefs.FLIPDIGIT);
         flipBg = Prefs.getInt(p, Prefs.FLIPBG);
+        flipRim = Prefs.getInt(p, Prefs.FLIPRIM);
+        flipRing = Prefs.getInt(p, Prefs.FLIPRING);
+        thand = Prefs.getInt(p, Prefs.THAND);
         glassOn = false;
         styleKey = pDigits + "," + pFace + "," + pHands + "," + pTicks + "," + pBrand + "," + pProg + "," + pBg
                 + "," + flipCard + "," + flipFont + "," + brandOn + "," + flipOn;
@@ -384,6 +387,7 @@ class BubbleView extends View {
     private int hstyle, mstyle;
     private int pDigits, pFace, pHands, pTicks, pBrand, pProg, pBg, flipCard, flipFont, goalPct, goalMin, flipDigit, flipBg;
     private boolean brandOn, flipOn, digitFlip, glassOn;
+    private int flipRim = 2, flipRing = 0, thand = 0;
     private String flipCur, flipOld;
     private float cornerK = 0.12f;
     private long flipT0;
@@ -498,7 +502,7 @@ class BubbleView extends View {
         int accentC = ringColor != 0 ? ringColor : accent;
         if (highlight) accentC = bg;
 
-        float rimW = rim >= 2 ? Math.max(9f * density, Math.min(w, h) * 0.075f) : 0f;
+        float rimW = rim >= 2 ? Math.max(8f * density, Math.min(w, h) * 0.062f) : 0f;
         float inset = rim == 0 ? density : (rim >= 2 ? rimW - 0.5f * density : 4f * density);
         r.set(inset, inset, w - inset, h - inset);
         fill.setColor(withAlpha(body, a));
@@ -577,8 +581,8 @@ class BubbleView extends View {
         pauseCycle();
         int inkMain = paused ? withAlpha(ink, Math.round(255f * pmDigits)) : ink;
 
-        float base = pill ? (hasLabel ? h * 0.36f : h * 0.42f) : h * 0.27f;
-        float avail = circle ? w * (ringOn ? 0.58f : 0.74f) : w * (ringOn ? 0.66f : 0.78f);
+        float base = pill ? (hasLabel ? h * 0.40f : h * 0.46f) : h * 0.27f;
+        float avail = circle ? w * (ringOn ? 0.58f : 0.74f) : w * (ringOn ? 0.72f : 0.82f);
         mainText.setColor(inkMain);
         mainText.setTextSize(base);
         float mw = mainText.measureText(text);
@@ -618,7 +622,7 @@ class BubbleView extends View {
         float cyMain = hasLabel ? (pill ? h * 0.43f : h * 0.45f) : h * 0.5f;
         float baseline = cyMain + ms * 0.36f;
         if (font == Prefs.FONT_MONO && !digitFlip) {
-            drawSeven(c, text, w / 2f, cyMain, ms * 0.92f, w * (ringOn ? 0.66f : 0.78f), inkMain);
+            drawSeven(c, text, w / 2f, cyMain, ms * (pill ? 1.06f : 0.92f), w * (ringOn ? 0.72f : 0.82f), inkMain);
         } else {
             if (digitFlip) {
                 if (flipBg != 0) {
@@ -705,9 +709,9 @@ class BubbleView extends View {
     /** "watch.U" engraved small into the bottom of the Metal rim: a light edge under a dark cut. */
     private void engraveRim(Canvas c, float w, float h, float rw) {
         String s = "WATCH.U";
-        float ts = rw * 0.52f;
+        float ts = rw * 0.66f;
         engrave.setStyle(Paint.Style.FILL);
-        engrave.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        engrave.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         engrave.setTextAlign(Paint.Align.LEFT);
         engrave.setTextSize(ts);
         engrave.setLetterSpacing(0.2f);
@@ -729,9 +733,9 @@ class BubbleView extends View {
         }
         engMeasure.setPath(engravePath, false);
         float hOff = Math.max(0f, (engMeasure.getLength() - tw) / 2f);
-        engrave.setColor(0xCCFFFFFF);
+        engrave.setColor(0xE6FFFFFF);
         c.drawTextOnPath(s, engravePath, hOff, Math.max(1f, rw * 0.1f), engrave);
-        engrave.setColor(0xF0222B3E);
+        engrave.setColor(0xFF151C2A);
         c.drawTextOnPath(s, engravePath, hOff, 0f, engrave);
     }
 
@@ -874,8 +878,50 @@ class BubbleView extends View {
     }
 
     /** Flip look: only two big cards, hours and minutes, with a colon between them. No bubble, rim or ring. */
-    private void drawFlipOnly(Canvas c, float w, float h) {
+    private void drawFlipOnly(Canvas c, float W, float H) {
         pauseCycle();
+        boolean ringF = flipRing > 0 && progress >= 0f;
+        float swF = H * (flipRing == 1 ? 0.028f : (flipRing == 2 ? 0.042f : 0.058f));
+        float ringIn = ringF ? swF * 2f : 0f;
+        float bwF = flipRim == 0 ? 0f : (flipRim == 1 ? Math.max(1.5f * density, H * 0.012f) : Math.max(5f * density, H * 0.05f));
+        float R0 = Math.min(W, H) * 0.13f;
+        int acF = ringColor != 0 ? ringColor : accent;
+        if (ringF) {
+            r2.set(swF, swF, W - swF, H - swF);
+            buildRing(r2, R0 + swF);
+            arc.setStrokeWidth(swF);
+            arc.setColor(0x33FFFFFF);
+            c.drawPath(ringPath, arc);
+            float p01 = clamp01(progress);
+            if (p01 > 0.002f) {
+                PathMeasure pm = new PathMeasure(ringPath, false);
+                seg.rewind();
+                pm.getSegment(0f, pm.getLength() * p01, seg, true);
+                arc.setColor(paused ? pauseColor(acF) : acF);
+                c.drawPath(seg, arc);
+            }
+        }
+        if (flipRim > 0) {
+            fill.setStyle(Paint.Style.FILL);
+            fill.setColor(0xFF0C0D10);
+            corner.set(ringIn, ringIn, W - ringIn, H - ringIn);
+            c.drawRoundRect(corner, R0, R0, fill);
+            outline.setStyle(Paint.Style.STROKE);
+            outline.setStrokeWidth(bwF);
+            if (flipRim >= 2) {
+                outline.setShader(new SweepGradient(W / 2f, H / 2f, flipRim == 3 ? GOLD_COL : (flipRim == 4 ? SILVER_COL : METAL_COL), METAL_POS));
+            } else {
+                outline.setColor(0xCCC9D0DD);
+            }
+            corner.set(ringIn + bwF / 2f, ringIn + bwF / 2f, W - ringIn - bwF / 2f, H - ringIn - bwF / 2f);
+            c.drawRoundRect(corner, R0 - bwF / 2f, R0 - bwF / 2f, outline);
+            outline.setShader(null);
+        }
+        float off = ringIn + bwF;
+        float w = W - 2f * off;
+        float h = H - 2f * off;
+        c.save();
+        c.translate(off, off);
         String t = flipText(text == null ? "" : text);
         String[] gr = flipGroups(t);
         boolean two = gr != null;
@@ -938,7 +984,14 @@ class BubbleView extends View {
             drawBigCard(c, g2, o2, x2, cy, cw, ch, ts, card, prog);
             cornerK = 0.12f;
             fill.setStyle(Paint.Style.FILL);
-            fill.setColor(ink);
+            int dotA = 255;
+            if (!paused && !reduced) {
+                // The colon blinks once a second, like a digital clock.
+                long ms = SystemClock.uptimeMillis() % 1000L;
+                dotA = ms < 500L ? 255 : 40;
+                postInvalidateDelayed((ms < 500L ? 500L - ms : 1000L - ms) + 8L);
+            }
+            fill.setColor(withAlpha(ink, dotA));
             float dot = h * 0.035f;
             float colX = m + cw + gap + colonW / 2f;
             c.drawCircle(colX, cy - ch * 0.12f, dot, fill);
@@ -953,6 +1006,7 @@ class BubbleView extends View {
             c.drawRoundRect(w / 2f - gp / 2f - bw, h / 2f - ih / 2f, w / 2f - gp / 2f, h / 2f + ih / 2f, bw * 0.3f, bw * 0.3f, fill);
             c.drawRoundRect(w / 2f + gp / 2f, h / 2f - ih / 2f, w / 2f + gp / 2f + bw, h / 2f + ih / 2f, bw * 0.3f, bw * 0.3f, fill);
         }
+        c.restore();
         if (paused && !reduced) postInvalidateDelayed(33L);
     }
 
@@ -1282,8 +1336,6 @@ class BubbleView extends View {
         }
         c.drawBitmap(dialCache, 0f, 0f, null);
 
-        if (akind == 3 && aface == 1 && prefsRef != null) drawBalance(c, cx, cy, F, acc);
-
         // Seconds: ticks once a second unless smooth sweep is on.
         float secD = angSec;
         if (clock && !dialSmooth) {
@@ -1292,6 +1344,7 @@ class BubbleView extends View {
         }
         float frac = clamp01(progress);
         if (stop && !dialSmooth) frac = dialBeat ? (float) Math.floor(frac * 480f) / 480f : (float) Math.floor(frac * 60f) / 60f;
+        if (akind == 3 && aface == 1 && prefsRef != null) drawBalance(c, cx, cy, F, acc, frac, hA);
 
         if (clock) {
             int ik = withAlpha(contrast(pHands != 0 ? pHands : ink, under, 0.35f), hA);
@@ -1319,6 +1372,9 @@ class BubbleView extends View {
             // Time-Timer style: the sector shrinks clockwise; its edge is the hand.
             float rr = F * 0.66f;
             sq.set(cx - rr, cy - rr, cx + rr, cy + rr);
+            boolean bal = akind == 3 && aface == 1;
+            boolean useHand = bal || thand > 0;
+            if (!useHand) {
             fill.setColor(dialLight ? 0xFFFFFFFF : 0xFF0E1420);
             c.drawCircle(cx, cy, rr, fill);
             if (frac > 0.002f) {
@@ -1344,6 +1400,7 @@ class BubbleView extends View {
                 dialTri.close();
                 c.drawPath(dialTri, fill);
             }
+            }
             if (brandOn && !compact) {
                 // Timer and Pomodoro: the live disc would hide a cached mark, so it is drawn here, under the hub.
                 dialText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -1352,6 +1409,17 @@ class BubbleView extends View {
                 dialText.setTextSize(F * 0.085f);
                 c.drawText("watch.U", cx, cy - F * 0.26f, dialText);
             }
+            if (useHand) {
+                // A real hand instead of the wedge. Its tip marks the time left (Timer) or the place in the cycle (Balance).
+                int hs = bal ? Math.max(0, thand - 1) : thand - 1;
+                float ang = bal ? balAngle(frac) : frac * 360f;
+                int hc = withAlpha(contrast(pHands != 0 ? pHands : ink, under, 0.35f), hA);
+                int svH = hstyle;
+                hstyle = hs;
+                hand(c, cx, cy, ang, F * 0.72f, F * 0.16f, F * 0.045f, hc);
+                hstyle = svH;
+            }
+            if (!bal) {
             // Outer progress ring on the bezel, like the digital ring: a track and the time left.
             float rr2 = F * 1.05f;
             sq.set(cx - rr2, cy - rr2, cx + rr2, cy + rr2);
@@ -1364,6 +1432,7 @@ class BubbleView extends View {
             if (frac > 0.002f) {
                 dialLine.setColor(withAlpha(acc, hA));
                 c.drawArc(sq, -90f, Math.max(1f, frac * 360f), false, dialLine);
+            }
             }
             fill.setColor(dialLight ? 0xFFD8DEE8 : 0xFFE9EDF5);
             c.drawCircle(cx, cy, F * 0.06f, fill);
@@ -1379,9 +1448,9 @@ class BubbleView extends View {
         int digitInk = pDigits != 0 ? pDigits : ink;
         if (digitsShown) {
             int tA = paused ? Math.round(255f * pmDigits) : 255;
-            dialText.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            dialText.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
             dialText.setTextAlign(Paint.Align.CENTER);
-            float ts = F * 0.24f;
+            float ts = F * 0.13f;
             dialText.setTextSize(ts);
             float tw = dialText.measureText(text);
             if (tw > F * 1.0f) {
@@ -1390,18 +1459,16 @@ class BubbleView extends View {
                 tw = dialText.measureText(text);
             }
             if (tA > 0) {
-                // A soft plate keeps the time readable on any dial colour; it flips to light or dark by itself.
-                int plate = luminance(digitInk) < 0.5f ? 0xFFF4F6FA : 0xFF0B101A;
-                fill.setStyle(Paint.Style.FILL);
-                fill.setColor(withAlpha(plate, Math.round(215f * tA / 255f)));
-                float ph = ts * 1.32f;
-                float pw = tw + ts * 0.9f;
-                c.drawRoundRect(cx - pw / 2f, dy - ph / 2f, cx + pw / 2f, dy + ph / 2f, ph * 0.32f, ph * 0.32f, fill);
-                dialText.setColor(withAlpha(digitInk, tA));
+                // Small and quiet: no plate, just thin text with a faint shadow so it reads on any dial.
+                dialText.setLetterSpacing(0.06f);
+                dialText.setShadowLayer(Math.max(1f, F * 0.012f), 0f, F * 0.006f, dialLight ? 0x40FFFFFF : 0x99000000);
+                dialText.setColor(withAlpha(digitInk, Math.round(tA * 0.9f)));
                 c.drawText(text, cx, dy + ts * 0.36f, dialText);
+                dialText.clearShadowLayer();
+                dialText.setLetterSpacing(0f);
             }
             if (label != null && !stop) {
-                dialText.setTextSize(F * 0.10f);
+                dialText.setTextSize(F * 0.085f);
                 dialText.setColor(withAlpha(acc, tA));
                 c.drawText(label, cx, cy + F * 0.61f, dialText);
             }
@@ -1428,22 +1495,56 @@ class BubbleView extends View {
         }
     }
 
-    /** Pomodoro Balance: the cycle as one work block and one break block around the face. */
-    private void drawBalance(Canvas c, float cx, float cy, float F, int workCol) {
+    /** Where we are on the Balance band, in degrees from the top: first the focus block, then the break block. */
+    private float balAngle(float frac) {
+        if (prefsRef == null) return 0f;
         int work = Math.max(1, Prefs.getInt(prefsRef, Prefs.POMO_WORK));
         int brk = Math.max(1, Prefs.getInt(prefsRef, Prefs.POMO_SHORT));
         float sw = 360f * work / (work + brk);
-        float rr = F * 0.84f;
+        float e = 1f - clamp01(frac);
+        boolean inBreak = label != null && label.contains("BREAK");
+        return inBreak ? sw + e * (360f - sw) : e * sw;
+    }
+
+    /** Pomodoro Balance: one band, coral for focus and green for break. Bright is done, dim is still to come. */
+    private void drawBalance(Canvas c, float cx, float cy, float F, int workCol, float frac, int hA) {
+        int work = Math.max(1, Prefs.getInt(prefsRef, Prefs.POMO_WORK));
+        int brk = Math.max(1, Prefs.getInt(prefsRef, Prefs.POMO_SHORT));
+        float sw = 360f * work / (work + brk);
+        boolean inBreak = label != null && label.contains("BREAK");
+        float pos = balAngle(frac);
+        float rr = F * 0.80f;
+        float band = F * 0.085f;
+        float g = 3.2f;
+        int brkCol = 0xFF3DDC84;
+        float workSweep = Math.max(1f, sw - 2f * g);
+        float brkSweep = Math.max(1f, 360f - sw - 2f * g);
         sq.set(cx - rr, cy - rr, cx + rr, cy + rr);
         dialLine.setShader(null);
         dialLine.setStyle(Paint.Style.STROKE);
-        dialLine.setStrokeCap(Paint.Cap.BUTT);
-        dialLine.setStrokeWidth(F * 0.10f);
-        dialLine.setColor(withAlpha(workCol, 0xE0));
-        c.drawArc(sq, -88f, sw - 4f, false, dialLine);
-        dialLine.setColor(0xE03DDC84);
-        c.drawArc(sq, -88f + sw, 356f - sw, false, dialLine);
         dialLine.setStrokeCap(Paint.Cap.ROUND);
+        dialLine.setStrokeWidth(band);
+        dialLine.setColor(withAlpha(workCol, 0x48));
+        c.drawArc(sq, -90f + g, workSweep, false, dialLine);
+        dialLine.setColor(withAlpha(brkCol, 0x48));
+        c.drawArc(sq, -90f + sw + g, brkSweep, false, dialLine);
+        float doneWork = inBreak ? sw : pos;
+        if (doneWork > g + 0.5f) {
+            dialLine.setColor(withAlpha(workCol, hA));
+            c.drawArc(sq, -90f + g, Math.min(workSweep, doneWork - g), false, dialLine);
+        }
+        if (inBreak && pos > sw + g + 0.5f) {
+            dialLine.setColor(withAlpha(brkCol, hA));
+            c.drawArc(sq, -90f + sw + g, Math.min(brkSweep, pos - sw - g), false, dialLine);
+        }
+        double a = Math.toRadians(pos);
+        float hx = cx + (float) Math.sin(a) * rr;
+        float hy = cy - (float) Math.cos(a) * rr;
+        fill.setStyle(Paint.Style.FILL);
+        fill.setColor(withAlpha(0xFFFFFFFF, hA));
+        c.drawCircle(hx, hy, band * 0.78f, fill);
+        fill.setColor(withAlpha(inBreak ? brkCol : workCol, hA));
+        c.drawCircle(hx, hy, band * 0.34f, fill);
     }
 
     private void drawPauseBars(Canvas c, float cx, float cy, float bh, float bw, float gap, int col, float a) {
@@ -1479,7 +1580,7 @@ class BubbleView extends View {
         fill.setShader(new RadialGradient(cx, cy, F, faceA, faceB, Shader.TileMode.CLAMP));
         b.drawCircle(cx, cy, F, fill);
         fill.setShader(null);
-        fill.setColor(akind == 3 ? 0x40FFFFFF : 0x1AFFFFFF);
+        fill.setColor(0x1AFFFFFF);
         sq.set(cx - F * 0.9f, cy - F * 0.95f, cx + F * 0.9f, cy + F * 0.25f);
         b.drawOval(sq, fill);
         if (brandOn && !compact && (clock || stop)) {
@@ -1515,6 +1616,22 @@ class BubbleView extends View {
                     cx + dx * (F * 0.94f - len), cy + dy * (F * 0.94f - len), dialLine);
         }
 
+        if (balance && mstyle != 2) {
+            // Balance: twelve fine marks inside the band.
+            dialLine.setStyle(Paint.Style.STROKE);
+            dialLine.setStrokeCap(Paint.Cap.ROUND);
+            for (int i = 0; i < 12; i++) {
+                double a = Math.toRadians(i * 30.0);
+                float dx = (float) Math.sin(a);
+                float dy = (float) -Math.cos(a);
+                boolean q = i % 3 == 0;
+                float len = F * (q ? 0.60f : 0.64f);
+                dialLine.setStrokeWidth(F * (q ? 0.03f : 0.02f));
+                dialLine.setColor(q ? majorCol : tickCol);
+                b.drawLine(cx + dx * F * 0.70f, cy + dy * F * 0.70f, cx + dx * len, cy + dy * len, dialLine);
+            }
+        }
+
         // Numerals (clock Classic: 12, 3, 6, 9; clock Minimal: red or white quarter bars).
         dialText.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
         dialText.setTextAlign(Paint.Align.CENTER);
@@ -1530,8 +1647,8 @@ class BubbleView extends View {
                 float dy = (float) -Math.cos(a);
                 b.drawLine(cx + dx * F * 0.66f, cy + dy * F * 0.66f, cx + dx * F * 0.80f, cy + dy * F * 0.80f, dialLine);
             }
-        } else if (mstyle == 1) {
-            // Indices only.
+        } else if (mstyle == 1 && !mech) {
+            // Indices only. The Mechanical face always keeps its numbers (hide them with Markers: None).
         } else if (clock) {
             float off;
             float nr = F * 0.70f;
@@ -4658,6 +4775,16 @@ public class MainActivity extends Activity {
                         changed(N_STYLE);
                     })), lp(MATCH, WRAP, 0, 0, 0, 10));
             styleBox.addView(labelledTall("Colours", partColours(FLIP_NAMES, FLIP_KEYS, true)), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Border", ui.segmented(new String[]{"Off", "Thin", "Metal", "Gold", "Silver"},
+                    Prefs.getInt(p, Prefs.FLIPRIM), v -> {
+                        p.edit().putInt(Prefs.FLIPRIM, v).apply();
+                        changed(N_STYLE);
+                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Progress ring", ui.segmented(new String[]{"Off", "Thin", "Medium", "Thick"},
+                    Prefs.getInt(p, Prefs.FLIPRING), v -> {
+                        p.edit().putInt(Prefs.FLIPRING, v).apply();
+                        changed(N_STYLE);
+                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
 
         // analog dial options, shown only while Analog is on
@@ -4712,11 +4839,20 @@ public class MainActivity extends Activity {
         if (Prefs.getInt(p, Prefs.LOOK) != 2) styleBox.addView(more, lp(WRAP, WRAP, 0, 4, 0, 12));
         if (moreStyle && Prefs.getInt(p, Prefs.LOOK) != 2) {
         if (analog) {
-            styleBox.addView(labelled("Hands", ui.segmented(new String[]{"Baton", "Spade", "Dauphine", "Pencil"},
-                    Prefs.getInt(p, Prefs.HSTYLE), v -> {
-                        p.edit().putInt(Prefs.HSTYLE, v).apply();
-                        changed(N_STYLE);
-                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            int handMode = Prefs.getInt(p, Prefs.MODE);
+            if (handMode == Prefs.MODE_POMODORO || handMode == Prefs.MODE_COUNTDOWN) {
+                styleBox.addView(labelled("Hands", ui.segmented(new String[]{"Wedge", "Baton", "Spade", "Dauphine", "Pencil"},
+                        Prefs.getInt(p, Prefs.THAND), v -> {
+                            p.edit().putInt(Prefs.THAND, v).apply();
+                            changed(N_STYLE);
+                        })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            } else {
+                styleBox.addView(labelled("Hands", ui.segmented(new String[]{"Baton", "Spade", "Dauphine", "Pencil"},
+                        Prefs.getInt(p, Prefs.HSTYLE), v -> {
+                            p.edit().putInt(Prefs.HSTYLE, v).apply();
+                            changed(N_STYLE);
+                        })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            }
             styleBox.addView(labelled("Markers", ui.segmented(new String[]{"Numerals", "Indices", "None"},
                     Prefs.getInt(p, Prefs.MSTYLE), v -> {
                         p.edit().putInt(Prefs.MSTYLE, v).apply();
@@ -5146,9 +5282,9 @@ public class MainActivity extends Activity {
         String[] keys = look == 1
                 ? new String[]{Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.ACOLOR, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.ASHADOW,
                 Prefs.ACUSTOM, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG,
-                Prefs.PCBG, Prefs.BRAND}
+                Prefs.PCBG, Prefs.BRAND, Prefs.THAND}
                 : look == 2
-                ? new String[]{Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.FLIPDIGIT, Prefs.FLIPBG}
+                ? new String[]{Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.FLIPRIM, Prefs.FLIPRING}
                 : new String[]{Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.SHAPE, Prefs.FONT, Prefs.RING,
                 Prefs.OPACITY, Prefs.RIM};
         SharedPreferences.Editor ed = p.edit();
@@ -5171,7 +5307,7 @@ public class MainActivity extends Activity {
         String[] keys = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE,
                 Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS, Prefs.RIM, Prefs.ACOLOR, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT,
             Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG,
-            Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS};
+            Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.THAND};
         for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
         ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]).putString(Prefs.SLOOKS, "");
         ed.apply();
@@ -6240,6 +6376,13 @@ final class Prefs {
     static final String FLIPBG = "flipbg";
     /** Digital and Flip: realistic glass shine on top (0 off, 1 on). */
     static final String GLASS = "glass";
+    /** Flip border (0 Off, 1 Thin, 2 Metal, 3 Gold, 4 Silver) and its progress ring (0 Off, 1 Thin, 2 Medium, 3 Thick). */
+    static final String FLIPRIM = "fliprim";
+    static final String FLIPRING = "flipring";
+    /** Analog Timer and Pomodoro: 0 Wedge, 1-4 a real hand (Baton, Spade, Dauphine, Pencil) with the outer ring. */
+    static final String THAND = "thand";
+    /** Desk clock size, percent of the largest size that fits. */
+    static final String DESK_SIZE = "desk_size";
     /** Marker style: 0 Numerals, 1 Indices, 2 None */
     static final String MSTYLE = "mstyle";
     static final String ASMOOTH = "asmooth";
@@ -6382,6 +6525,10 @@ final class Prefs {
             case ASLOT: return 0;
             case BRAND: return 1;
             case FLIPFONT: return 2;
+            case FLIPRIM: return 2;
+            case FLIPRING: return 0;
+            case THAND: return 0;
+            case DESK_SIZE: return 100;
             case MSTYLE: return 0;
             case ASMOOTH: return 0;
             case RIM: return 0;
@@ -6988,11 +7135,11 @@ public class SettingsActivity extends Activity {
 
     private void resetSettings() {
         String[] keys = {Prefs.THEME, Prefs.APP_COLOR, Prefs.BUBBLE_MATCH, Prefs.BG, Prefs.BG2, Prefs.BGMODE,
-                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT, Prefs.SLOOKS, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG, Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
+                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT, Prefs.SLOOKS, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG, Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.THAND, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
                 Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
                 Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
                 Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
-                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.DESK_BRIGHT, Prefs.DESK_PCT, Prefs.DESK_NOTICE, Prefs.DESK_BLACK, Prefs.DESK_MOVE,
+                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.DESK_BRIGHT, Prefs.DESK_PCT, Prefs.DESK_SIZE, Prefs.DESK_NOTICE, Prefs.DESK_BLACK, Prefs.DESK_MOVE,
                 Prefs.ADVANCED};
         SharedPreferences.Editor ed = p.edit();
         for (String k : keys) ed.remove(k);
@@ -8039,10 +8186,18 @@ cat > 'app/src/main/java/com/floaty/timer/DeskActivity.java' <<'FLOATY_EOF'
 package com.floaty.timer;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
@@ -8071,11 +8226,14 @@ public class DeskActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private BubbleView bv;
     private LinearLayout bar;
-    private TextView toggleBtn;
-    private TextView brightBtn;
+    private RoundBtn toggleBtn;
+    private RoundBtn brightBtn;
+    private RoundBtn sizeBtn;
     private FrameLayout brightPop;
-    private TextView resetBtn;
-    private TextView skipBtn;
+    private FrameLayout sizePop;
+    private boolean chromeOn;
+    private RoundBtn resetBtn;
+    private RoundBtn skipBtn;
     private TextView info;
     private TextView hint;
     private long infoAt;
@@ -8091,7 +8249,7 @@ public class DeskActivity extends Activity {
     private final Runnable hideBar = new Runnable() {
         @Override
         public void run() {
-            bar.setVisibility(View.GONE);
+            hideChrome();
         }
     };
 
@@ -8099,6 +8257,8 @@ public class DeskActivity extends Activity {
         @Override
         public void run() {
             if (brightPop != null) brightPop.setVisibility(View.GONE);
+            if (sizePop != null) sizePop.setVisibility(View.GONE);
+            if (sizeBtn != null) sizeBtn.set(RoundBtn.SIZE, false);
         }
     };
 
@@ -8158,26 +8318,29 @@ public class DeskActivity extends Activity {
         bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER);
-        bar.setBackgroundColor(0xCC000000);
-        int pad = dp(10);
-        bar.setPadding(pad, pad, pad, pad + dp(8));
-        toggleBtn = button("\u23F8", v -> command(FloatingService.ACTION_TOGGLE));
-        resetBtn = button("\u21BA", v -> command(FloatingService.ACTION_RESET));
+        bar.setBackgroundColor(0x00000000);
+        bar.setPadding(dp(8), dp(8), dp(8), dp(20));
+        toggleBtn = rbutton(RoundBtn.PAUSE, "Pause", v -> command(FloatingService.ACTION_TOGGLE));
+        resetBtn = rbutton(RoundBtn.RESET, "Reset", v -> command(FloatingService.ACTION_RESET));
+        skipBtn = rbutton(RoundBtn.SKIP, "Skip", v -> command(FloatingService.ACTION_SKIP));
+        brightBtn = rbutton(RoundBtn.SUN, "Brightness", v -> toggleBright());
+        sizeBtn = rbutton(RoundBtn.SIZE, "Size", v -> toggleSize());
         bar.addView(toggleBtn);
         bar.addView(resetBtn);
-        skipBtn = button("\u23ED", v -> command(FloatingService.ACTION_SKIP));
         bar.addView(skipBtn);
-        brightBtn = button("\u2600", v -> toggleBright());
         bar.addView(brightBtn);
-        bar.addView(button("\u2715", v -> finish()));
+        bar.addView(sizeBtn);
+        bar.addView(rbutton(RoundBtn.EXIT, "Exit", v -> finish()));
         buildBrightPop();
-        root.addView(bar, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
+        buildSizePop();
+        root.addView(bar, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL));
         bar.setVisibility(View.GONE);
 
         root.setOnClickListener(v -> toggleBar());
         // Sized to the screen and kept at the centre; the 10-minute shift is handled in show().
         bv.setOnClickListener(v -> {
+            if (!chromeOn) showHint();
             if (FloatingService.active && !FloatingService.dClock) {
                 command(FloatingService.ACTION_TOGGLE);
             } else {
@@ -8202,16 +8365,34 @@ public class DeskActivity extends Activity {
         } else {
             bar.setVisibility(View.VISIBLE);
             info.setVisibility(View.VISIBLE);
+            hint.setVisibility(View.GONE);
+            handler.removeCallbacks(hideHint);
+            chromeOn = true;
+            fit();
             handler.removeCallbacks(hideBar);
-            handler.postDelayed(hideBar, 4000L);
+            handler.postDelayed(hideBar, 8000L);
         }
+    }
+
+    /** The gesture reminder comes back with every touch and fades away again after a minute. */
+    private void showHint() {
+        hint.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideHint);
+        handler.postDelayed(hideHint, 60000L);
     }
 
     private void hideChrome() {
         bar.setVisibility(View.GONE);
         info.setVisibility(View.GONE);
         if (brightPop != null) brightPop.setVisibility(View.GONE);
+        if (sizePop != null) sizePop.setVisibility(View.GONE);
+        if (sizeBtn != null) sizeBtn.set(RoundBtn.SIZE, false);
         handler.removeCallbacks(hideBar);
+        showHint();
+        if (chromeOn) {
+            chromeOn = false;
+            fit();
+        }
     }
 
     /** Vertical brightness slider that opens above the sun icon, like the phone's own control. */
@@ -8250,12 +8431,14 @@ public class DeskActivity extends Activity {
         sb.setTranslationX(w / 2f - len / 2f);
         sb.setTranslationY(h / 2f - thick / 2f);
         FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(w, h, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        plp.bottomMargin = dp(62);
+        plp.bottomMargin = dp(120);
         brightPop.setVisibility(View.GONE);
         root.addView(brightPop, plp);
     }
 
     private void toggleBright() {
+        sizePop.setVisibility(View.GONE);
+        sizeBtn.set(RoundBtn.SIZE, false);
         if (brightPop.getVisibility() == View.VISIBLE) {
             brightPop.setVisibility(View.GONE);
             handler.removeCallbacks(hidePop);
@@ -8264,6 +8447,64 @@ public class DeskActivity extends Activity {
             handler.removeCallbacks(hidePop);
             handler.postDelayed(hidePop, 3000L);
         }
+    }
+
+    /** Horizontal slider that opens above the buttons and makes the clock smaller or larger. */
+    private void buildSizePop() {
+        sizePop = new FrameLayout(this);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(0xF0101621);
+        gd.setCornerRadius(dp(26));
+        gd.setStroke(dp(1), 0xFF2A2D34);
+        sizePop.setBackground(gd);
+        SeekBar sb = new SeekBar(this);
+        sb.setMax(70);
+        sb.setProgress(Math.max(0, Math.min(70, Prefs.getInt(p, Prefs.DESK_SIZE) - 30)));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar s, int v, boolean user) {
+                if (!user) return;
+                p.edit().putInt(Prefs.DESK_SIZE, v + 30).apply();
+                fit();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar s) {
+                handler.removeCallbacks(hideBar);
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar s) {
+                handler.removeCallbacks(hideBar);
+                handler.postDelayed(hideBar, 8000L);
+            }
+        });
+        TextView lab = new TextView(this);
+        lab.setText("Size");
+        lab.setTextColor(0xFFCFD6DF);
+        lab.setTextSize(14f);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(20), dp(6), dp(20), dp(6));
+        row.addView(lab);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(240), dp(40));
+        slp.leftMargin = dp(12);
+        row.addView(sb, slp);
+        sizePop.addView(row);
+        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        plp.bottomMargin = dp(120);
+        sizePop.setVisibility(View.GONE);
+        root.addView(sizePop, plp);
+    }
+
+    private void toggleSize() {
+        brightPop.setVisibility(View.GONE);
+        handler.removeCallbacks(hidePop);
+        boolean open = sizePop.getVisibility() != View.VISIBLE;
+        sizePop.setVisibility(open ? View.VISIBLE : View.GONE);
+        sizeBtn.set(RoundBtn.SIZE, open);
     }
 
     /** Today against the goal (coloured like the rest of the app) and days left to the exam. */
@@ -8293,23 +8534,18 @@ public class DeskActivity extends Activity {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private TextView button(String label, View.OnClickListener l) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextSize(15f);
-        t.setTextColor(0xFFE6E9F0);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(14), dp(12), dp(14), dp(12));
+    private RoundBtn rbutton(int icon, String label, View.OnClickListener l) {
+        RoundBtn t = new RoundBtn(this, icon, label);
         t.setOnClickListener(v -> {
             l.onClick(v);
             if (bar.getVisibility() == View.VISIBLE) {
                 handler.removeCallbacks(hideBar);
-                handler.postDelayed(hideBar, 4000L);
+                handler.postDelayed(hideBar, 8000L);
             }
         });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        t.setLayoutParams(lp);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int slot = Math.min(dp(84), Math.min(dm.widthPixels, dm.heightPixels) / 6);
+        t.setLayoutParams(new LinearLayout.LayoutParams(slot, dp(76)));
         return t;
     }
 
@@ -8349,9 +8585,7 @@ public class DeskActivity extends Activity {
         infoAt = System.currentTimeMillis();
         hint.setText(FloatingService.dClock ? "Tap anywhere for buttons"
                 : "Tap the clock to pause  \u00B7  Hold to restart  \u00B7  Tap the empty space for buttons");
-        hint.setVisibility(View.VISIBLE);
-        handler.removeCallbacks(hideHint);
-        handler.postDelayed(hideHint, 6000L);
+        showHint();
         handler.post(poll);
     }
 
@@ -8388,13 +8622,16 @@ public class DeskActivity extends Activity {
         // Equal space top and bottom keeps the clock dead centre, with room for the top text when it shows.
         int infoH = info.getHeight();
         reservePx = Math.max(dp(72), infoH + dp(16));
-        float availH = hDp - 2f * reservePx / dm.density;
-        float s = Math.min(Math.max(availH, 60f) * (flipLook ? 0.98f : 0.92f) / hf, wDp * (flipLook ? 0.96f : 0.88f) / wf);
+        // While the buttons show, the clock gives them room at the bottom; the Size slider scales it down further.
+        int botPx = chromeOn ? Math.max(reservePx, dp(150)) : reservePx;
+        float availH = hDp - (reservePx + botPx) / dm.density;
+        float scale = Math.max(30, Math.min(100, Prefs.getInt(p, Prefs.DESK_SIZE))) / 100f;
+        float s = Math.min(Math.max(availH, 60f) * (flipLook ? 0.98f : 0.92f) / hf, wDp * (flipLook ? 0.96f : 0.88f) / wf) * scale;
         bv.sizeDp = Math.round(Math.max(60f, Math.min(s, 900f)));
         FrameLayout.LayoutParams blp = (FrameLayout.LayoutParams) bv.getLayoutParams();
         if (blp != null) {
             blp.topMargin = reservePx;
-            blp.bottomMargin = reservePx;
+            blp.bottomMargin = botPx;
         }
         bv.requestLayout();
         bv.invalidate();
@@ -8419,8 +8656,8 @@ public class DeskActivity extends Activity {
         resetBtn.setVisibility(clock ? View.GONE : View.VISIBLE);
         toggleBtn.setVisibility(clock ? View.GONE : View.VISIBLE);
         skipBtn.setVisibility(FloatingService.dBreak ? View.VISIBLE : View.GONE);
-        toggleBtn.setText(FloatingService.dPaused || FloatingService.dLabel != null
-                && FloatingService.dLabel.startsWith("TAP") ? "\u25B6" : "\u23F8");
+        toggleBtn.set(FloatingService.dPaused || FloatingService.dLabel != null
+                && FloatingService.dLabel.startsWith("TAP") ? RoundBtn.PLAY : RoundBtn.PAUSE, false);
         bv.setPaused(FloatingService.dPaused, FloatingService.dPauseKind);
         int face = FloatingService.dFace;
         if (face >= 0) {
@@ -8459,6 +8696,123 @@ public class DeskActivity extends Activity {
             float roomY = Math.max(0f, (rh - ch) / 2f - dp(8));
             float ay = Math.min(dp(6), roomY);
             bv.animate().translationX(0f).translationY(dy[(int) (step % dy.length)] * ay).setDuration(2500L).start();
+        }
+    }
+
+    /** A round, lightly raised button with a drawn icon and a small label. */
+    static final class RoundBtn extends View {
+        static final int PAUSE = 0, PLAY = 1, RESET = 2, SUN = 3, SIZE = 4, EXIT = 5, SKIP = 6;
+        int icon;
+        String label;
+        boolean active;
+        private final float d;
+        private final Paint pt = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+        private final RectF rf = new RectF();
+
+        RoundBtn(Context c, int icon, String label) {
+            super(c);
+            this.icon = icon;
+            this.label = label;
+            d = c.getResources().getDisplayMetrics().density;
+            setLayerType(LAYER_TYPE_SOFTWARE, null);
+            tp.setColor(0xFF9AA3B2);
+            tp.setTextSize(11f * d);
+            tp.setTextAlign(Paint.Align.CENTER);
+        }
+
+        void set(int icon, boolean active) {
+            if (this.icon == icon && this.active == active) return;
+            this.icon = icon;
+            this.active = active;
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            setMeasuredDimension(resolveSize(Math.round(76f * d), w), Math.round(76f * d));
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float cx = getWidth() / 2f;
+            float r = Math.min(26f * d, cx - 4f * d);
+            float cy = r + 6f * d;
+            pt.setStyle(Paint.Style.FILL);
+            pt.setShader(null);
+            pt.setColor(0xFF25272D);
+            pt.setShadowLayer(6f * d, 0f, 4f * d, 0xB3000000);
+            c.drawCircle(cx, cy, r, pt);
+            pt.clearShadowLayer();
+            int[] cols = active ? new int[]{0xFFD9C9FF, 0xFFA98BF0, 0xFF7457C7}
+                    : new int[]{0xFF4A4D57, 0xFF25272D, 0xFF15161A};
+            pt.setShader(new RadialGradient(cx - r * 0.3f, cy - r * 0.4f, r * 1.5f, cols,
+                    new float[]{0f, 0.6f, 1f}, Shader.TileMode.CLAMP));
+            c.drawCircle(cx, cy, r, pt);
+            pt.setShader(null);
+            pt.setColor(0x2EFFFFFF);
+            rf.set(cx - r * 0.6f, cy - r * 0.92f, cx + r * 0.6f, cy - r * 0.4f);
+            c.drawOval(rf, pt);
+            pt.setColor(active ? 0xFF14111F : 0xFFE9EDF2);
+            pt.setStyle(Paint.Style.STROKE);
+            pt.setStrokeWidth(3.2f * d);
+            pt.setStrokeCap(Paint.Cap.ROUND);
+            pt.setStrokeJoin(Paint.Join.ROUND);
+            float u = r * 0.42f;
+            if (icon == PAUSE) {
+                c.drawLine(cx - u * 0.5f, cy - u * 0.9f, cx - u * 0.5f, cy + u * 0.9f, pt);
+                c.drawLine(cx + u * 0.5f, cy - u * 0.9f, cx + u * 0.5f, cy + u * 0.9f, pt);
+            } else if (icon == PLAY || icon == SKIP) {
+                float o = icon == SKIP ? -u * 0.25f : 0f;
+                pt.setStyle(Paint.Style.FILL);
+                path.rewind();
+                path.moveTo(cx - u * 0.6f + o, cy - u * 0.95f);
+                path.lineTo(cx - u * 0.6f + o, cy + u * 0.95f);
+                path.lineTo(cx + u * 0.95f + o, cy);
+                path.close();
+                c.drawPath(path, pt);
+                if (icon == SKIP) {
+                    pt.setStyle(Paint.Style.STROKE);
+                    c.drawLine(cx + u * 1.1f, cy - u * 0.95f, cx + u * 1.1f, cy + u * 0.95f, pt);
+                }
+            } else if (icon == RESET) {
+                rf.set(cx - u, cy - u, cx + u, cy + u);
+                c.drawArc(rf, -45f, 280f, false, pt);
+                double a = Math.toRadians(235.0);
+                float ex = cx + u * (float) Math.cos(a);
+                float ey = cy + u * (float) Math.sin(a);
+                float tx = (float) -Math.sin(a);
+                float ty = (float) Math.cos(a);
+                float nx = (float) Math.cos(a);
+                float ny = (float) Math.sin(a);
+                path.rewind();
+                path.moveTo(ex + tx * u * 0.75f, ey + ty * u * 0.75f);
+                path.lineTo(ex + nx * u * 0.55f, ey + ny * u * 0.55f);
+                path.lineTo(ex - nx * u * 0.55f, ey - ny * u * 0.55f);
+                path.close();
+                pt.setStyle(Paint.Style.FILL);
+                c.drawPath(path, pt);
+            } else if (icon == SUN) {
+                c.drawCircle(cx, cy, u * 0.5f, pt);
+                for (int k = 0; k < 8; k++) {
+                    double a = Math.toRadians(k * 45.0);
+                    float sx = (float) Math.sin(a);
+                    float sy = (float) -Math.cos(a);
+                    c.drawLine(cx + sx * u * 0.95f, cy + sy * u * 0.95f, cx + sx * u * 1.35f, cy + sy * u * 1.35f, pt);
+                }
+            } else if (icon == SIZE) {
+                c.drawLine(cx + u * 0.15f, cy - u * 0.15f, cx + u, cy - u, pt);
+                c.drawLine(cx + u * 0.2f, cy - u, cx + u, cy - u, pt);
+                c.drawLine(cx + u, cy - u, cx + u, cy - u * 0.2f, pt);
+                c.drawLine(cx - u * 0.15f, cy + u * 0.15f, cx - u, cy + u, pt);
+                c.drawLine(cx - u * 0.2f, cy + u, cx - u, cy + u, pt);
+                c.drawLine(cx - u, cy + u, cx - u, cy + u * 0.2f, pt);
+            } else {
+                c.drawLine(cx - u * 0.8f, cy - u * 0.8f, cx + u * 0.8f, cy + u * 0.8f, pt);
+                c.drawLine(cx + u * 0.8f, cy - u * 0.8f, cx - u * 0.8f, cy + u * 0.8f, pt);
+            }
+            c.drawText(label, cx, cy + r + 18f * d, tp);
         }
     }
 }
@@ -10072,15 +10426,21 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 41;
+    static final int VERSION = 42;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Pomodoro Balance redrawn: one clean band for focus (coral) and break (green), a moving dot and a hand. The extra rings and the grey smudge are gone.\n\n"
+                    + "\u2022 Timer and Pomodoro: the Hands row (under Advanced) now has Wedge, as before, and four hand styles. A hand style shows the hand with the outer ring and no wedge.\n\n"
+                    + "\u2022 Analog time digits are small and quiet, with no plate behind them. Mechanical numbers show unless Markers is None.\n\n"
+                    + "\u2022 Flip: a border (Off, Thin, Metal, Gold, Silver), an optional progress ring, and a colon that blinks every second.\n\n"
+                    + "\u2022 Digital pill: bigger time text, a slimmer rim and a larger WATCH.U engraving.\n\n"
+                    + "\u2022 Desk mode: five round buttons (Pause, Reset, Brightness, Size, Exit). Size makes the clock smaller. The clock shrinks while the buttons show, and the hint line hides after a minute and returns when you touch the screen.\n\n",
             "\u2022 Colour pickers fixed: Flip and Analog now show the colour dots and the Custom colour picker. Presets list is complete too.\n\n"
                     + "\u2022 Flip is now a box with two card plates and a colon between them, in every mode. It fills the screen in Desk mode.\n\n"
                     + "\u2022 Analog Timer and Pomodoro: a thin outer progress ring instead of the centre hand. Mechanical numbers show again.\n\n"
