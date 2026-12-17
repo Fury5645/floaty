@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.42'
+        versionName '1.43'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -1370,7 +1370,7 @@ class BubbleView extends View {
             c.drawCircle(cx, cy, F * 0.04f, fill);
         } else {
             // Time-Timer style: the sector shrinks clockwise; its edge is the hand.
-            float rr = F * 0.66f;
+            float rr = F * 0.60f;
             sq.set(cx - rr, cy - rr, cx + rr, cy + rr);
             boolean bal = akind == 3 && aface == 1;
             boolean useHand = bal || thand > 0;
@@ -1405,8 +1405,8 @@ class BubbleView extends View {
                 // Timer and Pomodoro: the live disc would hide a cached mark, so it is drawn here, under the hub.
                 dialText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
                 dialText.setTextAlign(Paint.Align.CENTER);
-                dialText.setColor(pBrand != 0 ? pBrand : withAlpha(ink, 0xB8));
-                dialText.setTextSize(F * 0.085f);
+                dialText.setColor(pBrand != 0 ? pBrand : withAlpha(ink, 0xE0));
+                dialText.setTextSize(F * 0.10f);
                 c.drawText("watch.U", cx, cy - F * 0.26f, dialText);
             }
             if (useHand) {
@@ -1421,13 +1421,13 @@ class BubbleView extends View {
             }
             if (!bal) {
             // Outer progress ring on the bezel, like the digital ring: a track and the time left.
-            float rr2 = F * 1.05f;
+            float rr2 = F * 1.04f;
             sq.set(cx - rr2, cy - rr2, cx + rr2, cy + rr2);
             dialLine.setShader(null);
             dialLine.setStyle(Paint.Style.STROKE);
             dialLine.setStrokeCap(Paint.Cap.ROUND);
-            dialLine.setStrokeWidth(F * 0.05f);
-            dialLine.setColor(0x26FFFFFF);
+            dialLine.setStrokeWidth(F * 0.045f);
+            dialLine.setColor(withAlpha(acc, 0x50));
             c.drawArc(sq, 0f, 360f, false, dialLine);
             if (frac > 0.002f) {
                 dialLine.setColor(withAlpha(acc, hA));
@@ -1450,7 +1450,7 @@ class BubbleView extends View {
             int tA = paused ? Math.round(255f * pmDigits) : 255;
             dialText.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
             dialText.setTextAlign(Paint.Align.CENTER);
-            float ts = F * 0.13f;
+            float ts = F * 0.15f;
             dialText.setTextSize(ts);
             float tw = dialText.measureText(text);
             if (tw > F * 1.0f) {
@@ -1462,7 +1462,7 @@ class BubbleView extends View {
                 // Small and quiet: no plate, just thin text with a faint shadow so it reads on any dial.
                 dialText.setLetterSpacing(0.06f);
                 dialText.setShadowLayer(Math.max(1f, F * 0.012f), 0f, F * 0.006f, dialLight ? 0x40FFFFFF : 0x99000000);
-                dialText.setColor(withAlpha(digitInk, Math.round(tA * 0.9f)));
+                dialText.setColor(withAlpha(digitInk, tA));
                 c.drawText(text, cx, dy + ts * 0.36f, dialText);
                 dialText.clearShadowLayer();
                 dialText.setLetterSpacing(0f);
@@ -1514,7 +1514,8 @@ class BubbleView extends View {
         boolean inBreak = label != null && label.contains("BREAK");
         float pos = balAngle(frac);
         float rr = F * 0.80f;
-        float band = F * 0.085f;
+        float band = Math.max(F * 0.085f, 3.2f * density);
+        int trackA = dialLight ? 0x66 : 0x48;
         float g = 3.2f;
         int brkCol = 0xFF3DDC84;
         float workSweep = Math.max(1f, sw - 2f * g);
@@ -1524,9 +1525,9 @@ class BubbleView extends View {
         dialLine.setStyle(Paint.Style.STROKE);
         dialLine.setStrokeCap(Paint.Cap.ROUND);
         dialLine.setStrokeWidth(band);
-        dialLine.setColor(withAlpha(workCol, 0x48));
+        dialLine.setColor(withAlpha(workCol, trackA));
         c.drawArc(sq, -90f + g, workSweep, false, dialLine);
-        dialLine.setColor(withAlpha(brkCol, 0x48));
+        dialLine.setColor(withAlpha(brkCol, trackA));
         c.drawArc(sq, -90f + sw + g, brkSweep, false, dialLine);
         float doneWork = inBreak ? sw : pos;
         if (doneWork > g + 0.5f) {
@@ -1563,11 +1564,12 @@ class BubbleView extends View {
         boolean balance = akind == 3 && aface == 1;
 
         // Metal bezel with a soft shadow.
-        float bw = R * 0.09f;
+        float bw = R * 0.075f;
         dialLine.setStyle(Paint.Style.STROKE);
         dialLine.setStrokeWidth(bw);
-        dialLine.setShader(new SweepGradient(cx, cy, new int[]{0xFFC9D0DD, 0xFF6B7588, 0xFFE9EDF5,
-                0xFF59627A, 0xFFB7BFCE, 0xFF6B7588, 0xFFC9D0DD}, null));
+        dialLine.setShader(new SweepGradient(cx, cy, dialLight
+                ? new int[]{0xFFC9D0DD, 0xFF6B7588, 0xFFE9EDF5, 0xFF59627A, 0xFFB7BFCE, 0xFF6B7588, 0xFFC9D0DD}
+                : new int[]{0xFF98A1B3, 0xFF4B5363, 0xFFBCC4D2, 0xFF3C4452, 0xFF8A93A5, 0xFF4B5363, 0xFF98A1B3}, null));
         if (dialShadow) dialLine.setShadowLayer(R * 0.05f, 0f, R * 0.025f, 0x66000000);
         b.drawCircle(cx, cy, R - bw / 2f, dialLine);
         dialLine.clearShadowLayer();
@@ -1576,18 +1578,18 @@ class BubbleView extends View {
         // Face with a faint glass highlight.
         fill.setStyle(Paint.Style.FILL);
         int faceA = pFace != 0 ? pFace : (dialLight ? 0xFFFFFDF8 : 0xFF1F2839);
-        int faceB = pFace != 0 ? shade(pFace, 0.6f) : (dialLight ? 0xFFEBE7DD : 0xFF151C29);
+        int faceB = pFace != 0 ? shade(pFace, 0.6f) : (dialLight ? 0xFFF0EDE4 : 0xFF151C29);
         fill.setShader(new RadialGradient(cx, cy, F, faceA, faceB, Shader.TileMode.CLAMP));
-        b.drawCircle(cx, cy, F, fill);
+        b.drawCircle(cx, cy, R - bw + density * 0.5f, fill);
         fill.setShader(null);
-        fill.setColor(0x1AFFFFFF);
-        sq.set(cx - F * 0.9f, cy - F * 0.95f, cx + F * 0.9f, cy + F * 0.25f);
+        fill.setColor(dialLight ? 0x30FFFFFF : 0x0DFFFFFF);
+        sq.set(cx - F * 0.72f, cy - F * 0.93f, cx + F * 0.72f, cy - F * 0.22f);
         b.drawOval(sq, fill);
         if (brandOn && !compact && (clock || stop)) {
             dialText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             dialText.setTextAlign(Paint.Align.CENTER);
             dialText.setColor(pBrand != 0 ? pBrand : majorCol);
-            dialText.setTextSize(F * 0.085f);
+            dialText.setTextSize(F * 0.10f);
             b.drawText("watch.U", cx, stop ? cy + F * 0.24f : cy - F * 0.26f, dialText);
         }
 
@@ -1598,7 +1600,7 @@ class BubbleView extends View {
         for (int i = 0; i < n && mstyle != 2 && !balance; i++) {
             boolean major = i % 5 == 0;
             if (compact && !major) continue;
-            if ((mech || (clock && aface == 1)) && !major) continue;
+            if (((mech && compact) || (clock && aface == 1)) && !major) continue;
             double a = Math.toRadians(i * 360.0 / n);
             float dx = (float) Math.sin(a);
             float dy = (float) -Math.cos(a);
@@ -1609,7 +1611,7 @@ class BubbleView extends View {
                 b.drawCircle(cx + dx * F * 0.90f, cy + dy * F * 0.90f, F * 0.018f, fill);
                 continue;
             }
-            float len = F * (major ? (mech ? 0.07f : 0.13f) : 0.06f);
+            float len = F * (major ? (mech ? 0.06f : (compact ? 0.10f : 0.11f)) : (mech ? 0.04f : 0.06f));
             dialLine.setStrokeWidth(F * (major ? (mech ? 0.05f : 0.03f) : 0.013f));
             dialLine.setColor(major ? majorCol : tickCol);
             b.drawLine(cx + dx * F * 0.94f, cy + dy * F * 0.94f,
@@ -1669,12 +1671,12 @@ class BubbleView extends View {
                 }
             }
         } else {
-            int step = compact ? (scaleMin >= 45 ? 15 : (scaleMin >= 20 ? 10 : 5)) : 5;
-            dialText.setTextSize(F * (compact ? 0.22f : (mech ? 0.15f : 0.13f)));
+            int step = compact ? (scaleMin >= 45 ? 15 : (scaleMin >= 20 ? 10 : 5)) : (scaleMin <= 12 ? 1 : (scaleMin <= 24 ? 2 : 5));
+            dialText.setTextSize(F * (compact ? 0.17f : (mech ? 0.14f : 0.13f)));
             float off = dialText.getTextSize() * 0.36f;
             for (int v = 0; v < scaleMin; v += step) {
                 double a = Math.toRadians(v * 360.0 / scaleMin);
-                float nr = F * (mech ? 0.79f : 0.74f);
+                float nr = F * (compact ? 0.72f : (mech ? 0.76f : 0.73f));
                 String s = (stop && v == 0) ? "60" : String.valueOf(v);
                 b.drawText(s, cx + (float) Math.sin(a) * nr, cy - (float) Math.cos(a) * nr + off, dialText);
             }
@@ -6560,7 +6562,7 @@ final class Prefs {
             case LIMIT_BREAKS: return 1;
             case CYCLES: return 0;
             case GUIDE_SEEN: return 0;
-            case TIMER_SECS: return 1;
+            case TIMER_SECS: return 0;
             case SCREEN_PAUSE: return 0;
             case MOTION_PAUSE: return 0;
             case MOTION_SENS: return 1;
@@ -7533,8 +7535,8 @@ final class Ui {
         Switch s = new Switch(ctx);
         s.setChecked(on);
         int[][] states = new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}};
-        s.setThumbTintList(new ColorStateList(states, new int[]{onPrimary, outline}));
-        s.setTrackTintList(new ColorStateList(states, new int[]{primary, high}));
+        s.setThumbTintList(new ColorStateList(states, new int[]{onPrimary, variant}));
+        s.setTrackTintList(new ColorStateList(states, new int[]{primary, outline}));
         s.setOnCheckedChangeListener(l);
         return s;
     }
@@ -10426,15 +10428,20 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 42;
+    static final int VERSION = 43;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Analog dials tidied up: numbers no longer touch the ticks, the wedge is a little smaller, and the outer ring now has a visible track.\n\n"
+                    + "\u2022 Mechanical timer: more numbers (every minute on short timers) and fine minute ticks.\n\n"
+                    + "\u2022 Calmer look: a slimmer, darker rim on dark dials, a much fainter glass shine, a cleaner Light dial and a firmer Balance band.\n\n"
+                    + "\u2022 The watch.U mark and the time digits are a little clearer.\n\n"
+                    + "\u2022 Switches are easier to see when they are off. Show seconds is now off by default.\n\n",
             "\u2022 Pomodoro Balance redrawn: one clean band for focus (coral) and break (green), a moving dot and a hand. The extra rings and the grey smudge are gone.\n\n"
                     + "\u2022 Timer and Pomodoro: the Hands row (under Advanced) now has Wedge, as before, and four hand styles. A hand style shows the hand with the outer ring and no wedge.\n\n"
                     + "\u2022 Analog time digits are small and quiet, with no plate behind them. Mechanical numbers show unless Markers is None.\n\n"
