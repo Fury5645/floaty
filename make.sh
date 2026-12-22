@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.44'
+        versionName '1.45'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -251,6 +251,9 @@ class BubbleView extends View {
         flipRim = Prefs.getInt(p, Prefs.FLIPRIM);
         flipRing = Prefs.getInt(p, Prefs.FLIPRING);
         flipColon = Prefs.getInt(p, Prefs.FLIPCOLON);
+        flipRingCol = Prefs.getInt(p, Prefs.FLIPRINGCOL);
+        flipTrack = Prefs.getInt(p, Prefs.FLIPTRACK);
+        flipWarn = Prefs.getInt(p, Prefs.FLIPWARN);
         thand = Prefs.getInt(p, Prefs.THAND);
         glassOn = false;
         styleKey = pDigits + "," + pFace + "," + pHands + "," + pTicks + "," + pBrand + "," + pProg + "," + pBg
@@ -389,6 +392,10 @@ class BubbleView extends View {
     private int pDigits, pFace, pHands, pTicks, pBrand, pProg, pBg, flipCard, flipFont, goalPct, goalMin, flipDigit, flipBg;
     private boolean brandOn, flipOn, digitFlip, glassOn;
     private int flipRim = 2, flipRing = 0, thand = 0, flipColon = 0;
+    private Shader flipRimShader;
+    private float flipRimW, flipRimH;
+    private int flipRimKind;
+    private int flipRingCol = 0, flipTrack = 0, flipWarn = 0;
     private String flipCur, flipOld;
     private float cornerK = 0.12f;
     private long flipT0;
@@ -886,13 +893,17 @@ class BubbleView extends View {
         float ringIn = ringF ? swF * 2f : 0f;
         float bwF = flipRim == 0 ? 0f : (flipRim == 1 ? Math.max(1.5f * density, H * 0.012f) : Math.max(5f * density, H * 0.05f));
         float R0 = Math.min(W, H) * 0.13f;
-        int acF = ringColor != 0 ? ringColor : accent;
+        int acF = flipRingCol != 0 ? flipRingCol : (ringColor != 0 ? ringColor : accent);
+        // optional warning colour for the last tenth of the time
+        if (flipWarn == 1 && progress >= 0f && progress <= 0.10f) acF = 0xFFFF5A3C;
         if (ringF) {
             r2.set(swF, swF, W - swF, H - swF);
             buildRing(r2, R0 + swF);
             arc.setStrokeWidth(swF);
-            arc.setColor(0x33FFFFFF);
-            c.drawPath(ringPath, arc);
+            if (flipTrack != 2) {
+                arc.setColor(flipTrack == 1 ? 0x66FFFFFF : 0x33FFFFFF);
+                c.drawPath(ringPath, arc);
+            }
             float p01 = clamp01(progress);
             if (p01 > 0.002f) {
                 PathMeasure pm = new PathMeasure(ringPath, false);
@@ -910,7 +921,14 @@ class BubbleView extends View {
             outline.setStyle(Paint.Style.STROKE);
             outline.setStrokeWidth(bwF);
             if (flipRim >= 2) {
-                outline.setShader(new SweepGradient(W / 2f, H / 2f, flipRim == 3 ? GOLD_COL : (flipRim == 4 ? SILVER_COL : METAL_COL), METAL_POS));
+                if (flipRimShader == null || flipRimW != W || flipRimH != H || flipRimKind != flipRim) {
+                    flipRimShader = new SweepGradient(W / 2f, H / 2f,
+                            flipRim == 3 ? GOLD_COL : (flipRim == 4 ? SILVER_COL : METAL_COL), METAL_POS);
+                    flipRimW = W;
+                    flipRimH = H;
+                    flipRimKind = flipRim;
+                }
+                outline.setShader(flipRimShader);
             } else {
                 outline.setColor(0xCCC9D0DD);
             }
@@ -1931,6 +1949,7 @@ public class FloatingService extends Service {
     private boolean screenPaused;
     private boolean motionPaused;
     private boolean callPaused;
+    private boolean screenOff;
     private long callSince;
     private boolean callDone;
     private long nextCallCheck;
@@ -1953,6 +1972,7 @@ public class FloatingService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             String a = intent.getAction();
+            screenOff = Intent.ACTION_SCREEN_OFF.equals(a);
             if (Intent.ACTION_SCREEN_OFF.equals(a)) {
                 if (Prefs.getInt(prefs, Prefs.SCREEN_PAUSE) == 1 && timerRunning
                         && mode != Prefs.MODE_CLOCK && !alarming && !inBreak()) {
@@ -2133,6 +2153,10 @@ public class FloatingService extends Service {
                     || Prefs.getInt(prefs, Prefs.ABEAT) == 1) && (mode == Prefs.MODE_CLOCK || (mode == Prefs.MODE_STOPWATCH && timerRunning));
             long delay = smoothDial ? (Prefs.getInt(prefs, Prefs.ASMOOTH) == 1 ? 40L : 120L)
                     : ((timerRunning || mode == Prefs.MODE_CLOCK || alarming || animated) ? 200L : 500L);
+            // Nobody sees the bubble while the screen is off, so check less often and save battery.
+            if (screenOff && !alarming && !(timerRunning && Prefs.getInt(prefs, Prefs.MOTION_PAUSE) == 1)) {
+                delay = timerRunning ? 500L : 2000L;
+            }
             handler.postDelayed(this, delay);
         }
     };
@@ -2154,6 +2178,7 @@ public class FloatingService extends Service {
         IntentFilter screenFilter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         screenFilter.addAction(Intent.ACTION_SCREEN_ON);
         registerReceiver(screenRx, screenFilter);
+        screenOff = !readScreenOn();
         startAsForeground();
         createBubble();
         loadConfig();
@@ -2782,6 +2807,10 @@ public class FloatingService extends Service {
     }
 
     private boolean screenIsOn() {
+        return !screenOff;
+    }
+
+    private boolean readScreenOn() {
         try {
             android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
             return pm == null || pm.isInteractive();
@@ -4943,7 +4972,21 @@ public class MainActivity extends Activity {
                     Prefs.getInt(p, Prefs.FLIPRING), v -> {
                         p.edit().putInt(Prefs.FLIPRING, v).apply();
                         changed(N_STYLE);
+                        fillStyle();
                     })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            if (Prefs.getInt(p, Prefs.FLIPRING) > 0) {
+                styleBox.addView(labelledTall("Ring colour", ringColour()), lp(MATCH, WRAP, 0, 0, 0, 10));
+                styleBox.addView(labelled("Ring track", ui.segmented(new String[]{"Dim", "Clear", "Off"},
+                        Prefs.getInt(p, Prefs.FLIPTRACK), v -> {
+                            p.edit().putInt(Prefs.FLIPTRACK, v).apply();
+                            changed(N_STYLE);
+                        })), lp(MATCH, WRAP, 0, 0, 0, 10));
+                styleBox.addView(labelled("Warning colour", ui.segmented(new String[]{"Off", "Last 10%"},
+                        Prefs.getInt(p, Prefs.FLIPWARN), v -> {
+                            p.edit().putInt(Prefs.FLIPWARN, v).apply();
+                            changed(N_STYLE);
+                        })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            }
             styleBox.addView(labelled("Colon", ui.segmented(new String[]{"Blink", "Steady", "Off"},
                     Prefs.getInt(p, Prefs.FLIPCOLON), v -> {
                         p.edit().putInt(Prefs.FLIPCOLON, v).apply();
@@ -4993,8 +5036,8 @@ public class MainActivity extends Activity {
         if (!analog0) styleBox.addView(slider("See-through", Prefs.OPACITY, 30, 100, "%"), lp(MATCH, WRAP, 0, 0, 0, 8));
 
         // everything else is folded away
-        String moreOn = analog ? "Hide advanced  \u25B4" : "Fewer style options  \u25B4";
-        String moreOff = analog ? "Advanced  \u25BE" : "More style options  \u25BE";
+        String moreOn = "Fewer style options  \u25B4";
+        String moreOff = "More style options  \u25BE";
         TextView more = ui.chip(moreStyle ? moreOn : moreOff, moreStyle, true);
         more.setOnClickListener(v -> {
             moreStyle = !moreStyle;
@@ -5025,6 +5068,16 @@ public class MainActivity extends Activity {
             styleBox.addView(ui.switchRow("Show time digits", "Time under the centre, pause symbol takes its place",
                     Prefs.getInt(p, Prefs.ADIGITS) == 1, (b, on) -> {
                         p.edit().putInt(Prefs.ADIGITS, on ? 1 : 0).apply();
+                        changed(N_STYLE);
+                    }), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(ui.switchRow("Smooth seconds hand", "Off ticks once a second, which uses less battery",
+                    Prefs.getInt(p, Prefs.ASMOOTH) == 1, (b, on) -> {
+                        p.edit().putInt(Prefs.ASMOOTH, on ? 1 : 0).apply();
+                        changed(N_STYLE);
+                    }), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(ui.switchRow("Automatic sweep", "8 small steps a second, like a mechanical watch. Smooth wins if both are on",
+                    Prefs.getInt(p, Prefs.ABEAT) == 1, (b, on) -> {
+                        p.edit().putInt(Prefs.ABEAT, on ? 1 : 0).apply();
                         changed(N_STYLE);
                     }), lp(MATCH, WRAP, 0, 0, 0, 10));
             styleBox.addView(ui.switchRow("Dial shadow", "Soft shadow under the dial",
@@ -5095,6 +5148,51 @@ public class MainActivity extends Activity {
             Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG};
     private static final int[] PART_PALETTE = {0xFFE5362D, 0xFF2F6FEA, 0xFFF4B740, 0xFF3DDC97, 0xFFB69AFF,
             0xFFFFFFFF, 0xFF000000, 0xFF1F2839};
+    private boolean ringPanelOpen = false;
+
+    /** Colour for the Flip progress ring: Auto, the colour dots and a Custom picker, like the other colour parts. */
+    private View ringColour() {
+        final String key = Prefs.FLIPRINGCOL;
+        LinearLayout col = ui.vertical();
+        int cur = Prefs.getInt(p, key);
+        LinearLayout row = ui.horizontal();
+        TextView auto = ui.chip("Auto", cur == 0, true);
+        auto.setOnClickListener(v -> {
+            p.edit().putInt(key, 0).apply();
+            changed(N_STYLE);
+            fillStyle();
+        });
+        row.addView(auto, lp(WRAP, WRAP, 0, 0, 10, 0));
+        for (int c : PART_PALETTE) {
+            final int colour = c;
+            View dot = new View(this);
+            android.graphics.drawable.GradientDrawable gd = new android.graphics.drawable.GradientDrawable();
+            gd.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            gd.setColor(colour);
+            boolean sel = cur == colour;
+            gd.setStroke(sel ? dp(3) : dp(1), sel ? ui.primary : 0x55888888);
+            dot.setBackground(gd);
+            dot.setOnClickListener(v -> {
+                p.edit().putInt(key, colour).apply();
+                changed(N_STYLE);
+                fillStyle();
+            });
+            row.addView(dot, lp(dp(36), dp(36), 0, 0, 10, 0));
+        }
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(row);
+        col.addView(hs, lp(MATCH, WRAP, 0, 0, 0, 10));
+        TextView more = ui.chip(ringPanelOpen ? "Close picker" : "Custom colour\u2026", ringPanelOpen, true);
+        more.setOnClickListener(v -> {
+            ringPanelOpen = !ringPanelOpen;
+            fillStyle();
+        });
+        col.addView(more, lp(WRAP, WRAP, 0, 0, 0, 8));
+        if (ringPanelOpen) col.addView(customPanelFor(0, key), lp(MATCH, WRAP, 0, 0, 0, 0));
+        return col;
+    }
+
     private int colPart = 0;
     private boolean partPanelOpen = false;
 
@@ -5236,7 +5334,7 @@ public class MainActivity extends Activity {
     private static final String[] DIGITAL_LOOK_KEYS = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.ACCENT,
             Prefs.BUBBLE_MATCH, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.OPACITY, Prefs.RIM};
     private static final String[] FLIP_LOOK_KEYS = {Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.FLIPDIGIT, Prefs.FLIPBG,
-            Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON};
+            Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON, Prefs.FLIPRINGCOL, Prefs.FLIPTRACK, Prefs.FLIPWARN};
 
     /** Up to three saved looks for one Look: tap to apply, the small x removes it, "+ Save current look" adds one. */
     private View savedLooks(final String store, final String[] keys) {
@@ -5530,7 +5628,8 @@ public class MainActivity extends Activity {
                 Prefs.ACUSTOM, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG,
                 Prefs.PCBG, Prefs.BRAND, Prefs.THAND}
                 : look == 2
-                ? new String[]{Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON}
+                ? new String[]{Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON,
+                Prefs.FLIPRINGCOL, Prefs.FLIPTRACK, Prefs.FLIPWARN}
                 : new String[]{Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.SHAPE, Prefs.FONT, Prefs.RING,
                 Prefs.OPACITY, Prefs.RIM};
         SharedPreferences.Editor ed = p.edit();
@@ -5553,7 +5652,7 @@ public class MainActivity extends Activity {
         String[] keys = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE,
                 Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS, Prefs.RIM, Prefs.ACOLOR, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT,
             Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG,
-            Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON, Prefs.THAND};
+            Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON, Prefs.FLIPRINGCOL, Prefs.FLIPTRACK, Prefs.FLIPWARN, Prefs.THAND};
         for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
         ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]);
         ed.apply();
@@ -6631,6 +6730,10 @@ final class Prefs {
     static final String DESK_SIZE = "desk_size";
     /** Flip colon between the two cards: 0 Blink, 1 Steady, 2 Off. */
     static final String FLIPCOLON = "flipcolon";
+    /** Flip progress ring: colour (0 Auto), the track behind it (0 Dim, 1 Clear, 2 Off) and a warning colour in the last tenth. */
+    static final String FLIPRINGCOL = "flipringcol";
+    static final String FLIPTRACK = "fliptrack";
+    static final String FLIPWARN = "flipwarn";
     /** Saved Digital and Flip looks, as text: "name;v1,v2,...|name;...". A reset never removes them. */
     static final String DLOOKS = "dlooks";
     static final String FLOOKS = "flooks";
@@ -7066,7 +7169,6 @@ public class SettingsActivity extends Activity {
             case "bubble": pageBubble(box); break;
             case "stats": pageStats(box); break;
             case "desk": pageDesk(box); break;
-            case "advanced": pageAdvanced(box); break;
             case "help": pageHelp(box); break;
             case "share": pageShare(box); break;
             case "privacy": pagePrivacy(box); break;
@@ -7083,7 +7185,6 @@ public class SettingsActivity extends Activity {
             case "bubble": return "Floating bubble";
             case "stats": return "Statistics";
             case "desk": return "Desk mode";
-            case "advanced": return "Advanced";
             case "help": return "Help";
             case "share": return "Share Watchu";
             case "privacy": return "Privacy";
@@ -7120,16 +7221,12 @@ public class SettingsActivity extends Activity {
         addRow(c, linkRow(R.drawable.ic_edit, "Your name",
                 nm.isEmpty() ? "Not set. Used in your greeting on Home." : nm + ". Used in your greeting on Home.",
                 false, v -> askName()));
-        addRow(c, linkRow(R.drawable.ic_nav_timer, "Timer", "Pomodoro, sound and seconds", true, v -> open("timer")));
+        addRow(c, linkRow(R.drawable.ic_nav_timer, "Timer", "Pomodoro, sound, pauses and reminders", true, v -> open("timer")));
         addRow(c, linkRow(R.drawable.ic_shape_circle, "Floating bubble", "Lock, edge and hiding", true, v -> open("bubble")));
         addRow(c, linkRow(R.drawable.ic_nav_stats, "Statistics", "Your daily goal", true, v -> open("stats")));
-        addRow(c, linkRow(R.drawable.ic_desk, "Desk mode", "Screen brightness", true, v -> open("desk")));
+        addRow(c, linkRow(R.drawable.ic_desk, "Desk mode", "Full screen table clock", true, v -> open("desk")));
         head(box, "More", null, 22);
         c = card(box);
-        if (Prefs.getInt(p, Prefs.ADVANCED) == 1) {
-            addRow(c, linkRow(R.drawable.ic_gear, "Advanced", "Pause by itself when the screen goes off or the phone moves",
-                    true, v -> open("advanced")));
-        }
         addRow(c, linkRow(R.drawable.ic_help, "Help", "Guide, tips, what's new and the quick settings tile", true,
                 v -> open("help")));
         if (c.getChildCount() > 0) divider(c);
@@ -7222,6 +7319,7 @@ public class SettingsActivity extends Activity {
         c = card(box);
         toggle(c, "Sound", "A short chime. Quiet on silent mode and Do Not Disturb", Prefs.SOUND);
         toggle(c, "Vibration", null, Prefs.VIBRATE);
+        pauseCards(box);
     }
     private void pageBubble(LinearLayout box) {
         head(box, "Behaviour", "How the bubble acts. How it looks is in the Style tab.", 12);
@@ -7242,19 +7340,15 @@ public class SettingsActivity extends Activity {
         head(box, "Your stats are safe", "Reset to default never deletes stats, streaks, stars or presets.", 22);
     }
     private void pageDesk(LinearLayout box) {
-        head(box, "The full screen clock for your table. The screen is pure black, and the clock drifts a few "
-                + "pixels now and then to protect it.", null, 12);
+        head(box, "Table clock", "The full screen clock for your table. The screen is pure black, and the clock drifts "
+                + "a few pixels now and then to protect it.", 12);
         LinearLayout c = card(box);
-        c.addView(ui.text("Brightness is set with the slider inside Desk mode (tap the screen to show it).", 14,
+        c.addView(ui.text("Brightness and Size are round buttons inside Desk mode. Tap the screen to show them.", 14,
                 ui.variant), ui.lp(MATCH, WRAP, 0, 8, 0, 8));
     }
-    private void pageAdvanced(LinearLayout box) {
-        head(box, "Analog look", "Only used when Look is Analog.", 12);
-        LinearLayout ac = card(box);
-        toggle(ac, "Smooth seconds hand", "Off ticks once a second, which uses less battery.", Prefs.ASMOOTH);
-        toggle(ac, "Automatic sweep", "The seconds hand moves in 8 small steps a second, like a mechanical watch. "
-                + "Smooth seconds hand wins if both are on.", Prefs.ABEAT);
-        head(box, "Pause by itself", "The timer pauses on its own in these cases. Not during Pomodoro breaks.", 12);
+    /** Pause by itself, phone calls and the restart reminder: all part of the Timer page. */
+    private void pauseCards(LinearLayout box) {
+        head(box, "Pause by itself", "The timer pauses on its own in these cases. Not during Pomodoro breaks.", 22);
         LinearLayout c = card(box);
         toggle(c, "Pause if screen goes off",
                 "Stays paused until you tap the bubble. Not used by Clock.", Prefs.SCREEN_PAUSE);
@@ -7286,7 +7380,7 @@ public class SettingsActivity extends Activity {
                     refreshService();
                 }), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
 
-        head(box, "Phone calls", "Pause when a call starts. Not during Pomodoro breaks.", 12);
+        head(box, "Phone calls", "Pause when a call starts. Not during Pomodoro breaks.", 22);
         LinearLayout cc = card(box);
         toggle(cc, "Pause on a call",
                 "Ringing and answered calls, including calls in apps such as WhatsApp. Stays paused until you tap the bubble.",
@@ -7304,7 +7398,7 @@ public class SettingsActivity extends Activity {
                 v -> p.edit().putInt(Prefs.CALL_SECS, Prefs.CALL_SECS_CHOICES[v]).apply()),
                 ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
 
-        head(box, "Restart reminder", "For a timer you paused and forgot about.", 12);
+        head(box, "Restart reminder", "For a timer you paused and forgot about.", 22);
         LinearLayout rc = card(box);
         toggle(rc, "Remind me to restart",
                 "If the timer stays paused while the screen is on, the bubble pulses. With the phone on Normal it also "
@@ -7437,7 +7531,7 @@ public class SettingsActivity extends Activity {
 
     private void resetSettings() {
         String[] keys = {Prefs.THEME, Prefs.APP_COLOR, Prefs.BUBBLE_MATCH, Prefs.BG, Prefs.BG2, Prefs.BGMODE,
-                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG, Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON, Prefs.THAND, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
+                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG, Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON, Prefs.FLIPRINGCOL, Prefs.FLIPTRACK, Prefs.FLIPWARN, Prefs.THAND, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
                 Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
                 Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
                 Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
@@ -10734,18 +10828,23 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 44;
+    static final int VERSION = 45;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Tidier settings: Pause by itself, Phone calls and the Restart reminder are now on the Timer page. The Advanced page is gone, and nothing was reset.\n\n"
+                    + "\u2022 Smooth seconds hand and Automatic sweep moved to Style, under More style options (Analog). The Analog fold is now called More style options like the other Looks.\n\n"
+                    + "\u2022 Clearer wording for Timer and Desk mode in Settings.\n\n"
+                    + "\u2022 Flip progress ring: pick its colour (Auto or any colour), the track behind it (Dim, Clear or Off) and an optional warning colour for the last 10% of the time. They are part of My looks too.\n\n"
+                    + "\u2022 Lighter on battery: the timer checks less often while the screen is off.\n\n",
             "\u2022 My looks: Digital and Flip can now save your own look too, up to 3 each, like Analog. Tap one to use it. Reset never removes them.\n\n"
                     + "\u2022 Flip colon: Blink, Steady or Off (Off removes the middle dots).\n\n"
-                    + "\u2022 Settings, Advanced: Pause on a call is on by default and only pauses for a call that lasts a minute or more (you can change that). A restart reminder is there too, off by default.\n\n",
+                    + "\u2022 Settings, Timer: Pause on a call is on by default and only pauses for a call that lasts a minute or more (you can change that). A restart reminder is there too, off by default.\n\n",
             "\u2022 Analog dials tidied up: numbers no longer touch the ticks, the wedge is a little smaller, and the outer ring now has a visible track.\n\n"
                     + "\u2022 Mechanical timer: more numbers (every minute on short timers) and fine minute ticks.\n\n"
                     + "\u2022 Calmer look: a slimmer, darker rim on dark dials, a much fainter glass shine, a cleaner Light dial and a firmer Balance band.\n\n"
