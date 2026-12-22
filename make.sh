@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.43'
+        versionName '1.44'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -250,6 +250,7 @@ class BubbleView extends View {
         flipBg = Prefs.getInt(p, Prefs.FLIPBG);
         flipRim = Prefs.getInt(p, Prefs.FLIPRIM);
         flipRing = Prefs.getInt(p, Prefs.FLIPRING);
+        flipColon = Prefs.getInt(p, Prefs.FLIPCOLON);
         thand = Prefs.getInt(p, Prefs.THAND);
         glassOn = false;
         styleKey = pDigits + "," + pFace + "," + pHands + "," + pTicks + "," + pBrand + "," + pProg + "," + pBg
@@ -387,7 +388,7 @@ class BubbleView extends View {
     private int hstyle, mstyle;
     private int pDigits, pFace, pHands, pTicks, pBrand, pProg, pBg, flipCard, flipFont, goalPct, goalMin, flipDigit, flipBg;
     private boolean brandOn, flipOn, digitFlip, glassOn;
-    private int flipRim = 2, flipRing = 0, thand = 0;
+    private int flipRim = 2, flipRing = 0, thand = 0, flipColon = 0;
     private String flipCur, flipOld;
     private float cornerK = 0.12f;
     private long flipT0;
@@ -940,7 +941,7 @@ class BubbleView extends View {
         } else {
             float m = h * 0.03f;
             float gap = h * 0.02f;
-            float colonW = h * 0.12f;
+            float colonW = flipColon == 2 ? h * 0.03f : h * 0.12f;
             float cw = (w - 2f * m - colonW - 2f * gap) / 2f;
             float ch = h - 2f * m;
             float cy = h / 2f;
@@ -984,18 +985,20 @@ class BubbleView extends View {
             drawBigCard(c, g2, o2, x2, cy, cw, ch, ts, card, prog);
             cornerK = 0.12f;
             fill.setStyle(Paint.Style.FILL);
-            int dotA = 255;
-            if (!paused && !reduced) {
-                // The colon blinks once a second, like a digital clock.
-                long ms = SystemClock.uptimeMillis() % 1000L;
-                dotA = ms < 500L ? 255 : 40;
-                postInvalidateDelayed((ms < 500L ? 500L - ms : 1000L - ms) + 8L);
+            if (flipColon != 2) {
+                int dotA = 255;
+                if (flipColon == 0 && !paused && !reduced) {
+                    // The colon blinks once a second, like a digital clock.
+                    long ms = SystemClock.uptimeMillis() % 1000L;
+                    dotA = ms < 500L ? 255 : 40;
+                    postInvalidateDelayed((ms < 500L ? 500L - ms : 1000L - ms) + 8L);
+                }
+                fill.setColor(withAlpha(ink, dotA));
+                float dot = h * 0.035f;
+                float colX = m + cw + gap + colonW / 2f;
+                c.drawCircle(colX, cy - ch * 0.12f, dot, fill);
+                c.drawCircle(colX, cy + ch * 0.12f, dot, fill);
             }
-            fill.setColor(withAlpha(ink, dotA));
-            float dot = h * 0.035f;
-            float colX = m + cw + gap + colonW / 2f;
-            c.drawCircle(colX, cy - ch * 0.12f, dot, fill);
-            c.drawCircle(colX, cy + ch * 0.12f, dot, fill);
         }
         if (dim) c.restore();
         if (paused && pmIcon > 0.01f) {
@@ -1859,6 +1862,8 @@ public class FloatingService extends Service {
     static final String ACTION_QUICK = "com.watchu.timer.QUICK";
     static final String ACTION_RESUME = "com.watchu.timer.RESUME";
     static volatile boolean dBreak = false;
+    /** Set to the time of the latest restart reminder, so Desk mode can pulse too. */
+    static volatile long remindStamp = 0L;
 
     // What the bubble shows right now, published for the Desk mode screen.
     static volatile boolean deskOpen = false;
@@ -1925,6 +1930,14 @@ public class FloatingService extends Service {
     private boolean dragCancelled;
     private boolean screenPaused;
     private boolean motionPaused;
+    private boolean callPaused;
+    private long callSince;
+    private boolean callDone;
+    private long nextCallCheck;
+    private long remindSince;
+    private int remindCount;
+    private Ringtone remindTone;
+    private final Runnable stopRemindRunnable = this::stopRemindTone;
     private long lastMotionAt;
     private long motionWinStart;
     private int motionHits;
@@ -2113,6 +2126,8 @@ public class FloatingService extends Service {
             saveSnapshotSoon();
             refreshNotification();
             checkMotion();
+            checkCall();
+            checkRemind();
             boolean animated = bubble != null && bubble.bgMode == Prefs.BGMODE_ANIM;
             boolean smoothDial = Prefs.getInt(prefs, Prefs.LOOK) == 1 && (Prefs.getInt(prefs, Prefs.ASMOOTH) == 1
                     || Prefs.getInt(prefs, Prefs.ABEAT) == 1) && (mode == Prefs.MODE_CLOCK || (mode == Prefs.MODE_STOPWATCH && timerRunning));
@@ -2198,6 +2213,7 @@ public class FloatingService extends Service {
         handler.removeCallbacks(fadeRun);
         handler.removeCallbacks(stopSoundRunnable);
         stopAlarmSound();
+        stopRemindTone();
         stopMotion();
         try {
             unregisterReceiver(screenRx);
@@ -2625,6 +2641,7 @@ public class FloatingService extends Service {
         pausedSince = 0L;
         screenPaused = false;
         motionPaused = false;
+        callPaused = false;
         accumulatedMs = mode == Prefs.MODE_STOPWATCH ? Prefs.getInt(prefs, Prefs.SW_START) * 1000L : 0L;
         timerRunning = false;
         alarming = false;
@@ -2721,16 +2738,147 @@ public class FloatingService extends Service {
         }
     }
 
+    /**
+     * Pauses the timer when a call (ringing, answered, or in an app) has gone on for the chosen time. A shorter
+     * call or a missed one does nothing. It pauses once per call and never starts the timer again by itself.
+     */
+    private void checkCall() {
+        if (timerRunning) callPaused = false;
+        long now = SystemClock.elapsedRealtime();
+        if (now < nextCallCheck) return;
+        nextCallCheck = now + 1000L;
+        if (Prefs.getInt(prefs, Prefs.CALL_PAUSE) != 1) {
+            callSince = 0L;
+            return;
+        }
+        boolean inCall = false;
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null) {
+                int m = am.getMode();
+                inCall = m == AudioManager.MODE_RINGTONE || m == AudioManager.MODE_IN_CALL
+                        || m == AudioManager.MODE_IN_COMMUNICATION;
+            }
+        } catch (Exception ignored) {
+        }
+        if (!inCall) {
+            callSince = 0L;
+            callDone = false;
+            return;
+        }
+        if (callSince == 0L) {
+            callSince = now;
+            callDone = false;
+        }
+        long need = Math.max(5, Prefs.getInt(prefs, Prefs.CALL_SECS)) * 1000L;
+        if (!callDone && now - callSince >= need) {
+            callDone = true;
+            if (timerRunning && mode != Prefs.MODE_CLOCK && !alarming && !inBreak()) {
+                pauseInternal();
+                callPaused = true;
+                update();
+            }
+        }
+    }
+
+    private boolean screenIsOn() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            return pm == null || pm.isInteractive();
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    /**
+     * A timer that was started and is now paused, with the screen on, gets a reminder after the chosen time,
+     * again after the same time, and a third time at most. Turning the screen off or touching the timer starts over.
+     */
+    private void checkRemind() {
+        long now = SystemClock.elapsedRealtime();
+        boolean waiting = Prefs.getInt(prefs, Prefs.REMIND) == 1 && mode != Prefs.MODE_CLOCK && !timerRunning
+                && !alarming && !waitingStart && accumulatedMs > 0L && screenIsOn();
+        if (!waiting) {
+            remindSince = 0L;
+            remindCount = 0;
+            return;
+        }
+        if (remindSince == 0L) {
+            remindSince = now;
+            remindCount = 0;
+            return;
+        }
+        long every = Math.max(1, Prefs.getInt(prefs, Prefs.REMIND_MIN)) * 60000L;
+        if (remindCount < 3 && now - remindSince >= every * (remindCount + 1)) {
+            remindCount++;
+            remindStamp = now;
+            pulse(bubble, 3);
+            remindAlert();
+        }
+    }
+
+    /** A soft fade in and out, a few times. It stays inside the bubble, so nothing is cut off. */
+    static void pulse(final View v, final int n) {
+        if (v == null || n <= 0) return;
+        v.animate().alpha(0.3f).setDuration(280L).withEndAction(() ->
+                v.animate().alpha(1f).setDuration(280L).withEndAction(() -> pulse(v, n - 1)).start()).start();
+    }
+
+    /** Follows the phone's sound profile: a soft sound on Normal, a buzz on Vibrate, nothing on Silent. */
+    private void remindAlert() {
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            int rm = am != null ? am.getRingerMode() : AudioManager.RINGER_MODE_SILENT;
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) {
+                int f = nm.getCurrentInterruptionFilter();
+                if (f != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
+                        && f != NotificationManager.INTERRUPTION_FILTER_ALL) {
+                    return;
+                }
+            }
+            if (rm == AudioManager.RINGER_MODE_NORMAL) {
+                stopRemindTone();
+                Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                remindTone = RingtoneManager.getRingtone(this, uri);
+                if (remindTone != null) {
+                    remindTone.setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build());
+                    remindTone.play();
+                    handler.removeCallbacks(stopRemindRunnable);
+                    handler.postDelayed(stopRemindRunnable, 2500L);
+                }
+            } else if (rm == AudioManager.RINGER_MODE_VIBRATE && vibrator != null && vibrator.hasVibrator()) {
+                vibrator.vibrate(VibrationEffect.createWaveform(new long[]{0, 200, 120, 200}, -1));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void stopRemindTone() {
+        handler.removeCallbacks(stopRemindRunnable);
+        if (remindTone != null) {
+            try {
+                remindTone.stop();
+            } catch (Exception ignored) {
+            }
+            remindTone = null;
+        }
+    }
+
     private String pausedLabel() {
         if (motionPaused) return "MOTION";
         if (screenPaused) return "SCREEN OFF";
+        if (callPaused) return "ON A CALL";
         return "PAUSED";
     }
 
     /** 0 not paused, 1 paused by you, 2 paused by motion or the screen turning off. */
     private int pauseKind() {
         if (mode == Prefs.MODE_CLOCK || timerRunning || alarming) return 0;
-        return (motionPaused || screenPaused) ? 2 : 1;
+        return (motionPaused || screenPaused || callPaused) ? 2 : 1;
     }
 
     private void toggleRun() {
@@ -2738,6 +2886,7 @@ public class FloatingService extends Service {
         resetArmUntil = 0L;
         screenPaused = false;
         motionPaused = false;
+        callPaused = false;
         long now = SystemClock.elapsedRealtime();
         if (timerRunning) {
             accumulatedMs += now - baseElapsed;
@@ -2799,6 +2948,7 @@ public class FloatingService extends Service {
                 statSync();
                 screenPaused = false;
                 motionPaused = false;
+                callPaused = false;
                 accumulatedMs = 0L;
                 timerRunning = false;
                 alarming = false;
@@ -4769,6 +4919,13 @@ public class MainActivity extends Activity {
             changed(N_STYLE);
         })), lp(MATCH, WRAP, 0, 0, 0, 10));
 
+        // my saved looks: Digital and Flip (Analog keeps its own under Presets)
+        if (Prefs.getInt(p, Prefs.LOOK) == 0) {
+            styleBox.addView(labelledTall("My looks", savedLooks(Prefs.DLOOKS, DIGITAL_LOOK_KEYS)), lp(MATCH, WRAP, 0, 0, 0, 10));
+        } else if (Prefs.getInt(p, Prefs.LOOK) == 2) {
+            styleBox.addView(labelledTall("My looks", savedLooks(Prefs.FLOOKS, FLIP_LOOK_KEYS)), lp(MATCH, WRAP, 0, 0, 0, 10));
+        }
+
         // flip clock: its own font and colours
         if (Prefs.getInt(p, Prefs.LOOK) == 2) {
             styleBox.addView(labelled("Font", ui.segmented(new String[]{"Thin", "Regular", "Bold", "Digital"},
@@ -4785,6 +4942,11 @@ public class MainActivity extends Activity {
             styleBox.addView(labelled("Progress ring", ui.segmented(new String[]{"Off", "Thin", "Medium", "Thick"},
                     Prefs.getInt(p, Prefs.FLIPRING), v -> {
                         p.edit().putInt(Prefs.FLIPRING, v).apply();
+                        changed(N_STYLE);
+                    })), lp(MATCH, WRAP, 0, 0, 0, 10));
+            styleBox.addView(labelled("Colon", ui.segmented(new String[]{"Blink", "Steady", "Off"},
+                    Prefs.getInt(p, Prefs.FLIPCOLON), v -> {
+                        p.edit().putInt(Prefs.FLIPCOLON, v).apply();
                         changed(N_STYLE);
                     })), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
@@ -5070,6 +5232,88 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** What a saved Digital look holds, and what a saved Flip look holds. All are whole numbers (colours too). */
+    private static final String[] DIGITAL_LOOK_KEYS = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.ACCENT,
+            Prefs.BUBBLE_MATCH, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.OPACITY, Prefs.RIM};
+    private static final String[] FLIP_LOOK_KEYS = {Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.FLIPDIGIT, Prefs.FLIPBG,
+            Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON};
+
+    /** Up to three saved looks for one Look: tap to apply, the small x removes it, "+ Save current look" adds one. */
+    private View savedLooks(final String store, final String[] keys) {
+        String all = p.getString(store, "");
+        final java.util.List<String> saved = new java.util.ArrayList<>();
+        if (!all.isEmpty()) for (String e : all.split("\\|")) saved.add(e);
+        LinearLayout srow = ui.horizontal();
+        for (int i = 0; i < saved.size(); i++) {
+            final int idx = i;
+            final String entry = saved.get(i);
+            LinearLayout chip = ui.horizontal();
+            chip.setBackground(ui.rounded(0xFF2A2440, 14));
+            chip.setPadding(dp(12), dp(6), dp(6), dp(6));
+            TextView name = new TextView(this);
+            name.setText(entry.split(";")[0]);
+            name.setTextSize(14f);
+            name.setTextColor(0xFFF0F3FA);
+            name.setOnClickListener(x -> {
+                applyLookEntry(keys, entry);
+                changed(N_STYLE);
+                fillStyle();
+            });
+            chip.addView(name);
+            TextView x = new TextView(this);
+            x.setText("  \u2715");
+            x.setTextSize(14f);
+            x.setTextColor(0xFF9AA0B0);
+            x.setPadding(dp(8), 0, dp(8), 0);
+            x.setOnClickListener(v -> {
+                java.util.List<String> left = new java.util.ArrayList<>(saved);
+                left.remove(idx);
+                p.edit().putString(store, android.text.TextUtils.join("|", left)).apply();
+                fillStyle();
+            });
+            chip.addView(x);
+            srow.addView(chip, lp(WRAP, WRAP, 0, 0, 10, 0));
+        }
+        if (saved.size() < 3) {
+            TextView add = ui.chip("+  Save current look", false, true);
+            add.setOnClickListener(v -> {
+                int n = 1;
+                while (n < 3) {
+                    boolean used = false;
+                    for (String e : saved) if (e.startsWith("Look " + n + ";")) used = true;
+                    if (!used) break;
+                    n++;
+                }
+                StringBuilder sb = new StringBuilder("Look " + n + ";");
+                for (int k = 0; k < keys.length; k++) {
+                    if (k > 0) sb.append(',');
+                    sb.append(Prefs.getInt(p, keys[k]));
+                }
+                java.util.List<String> left = new java.util.ArrayList<>(saved);
+                left.add(sb.toString());
+                p.edit().putString(store, android.text.TextUtils.join("|", left)).apply();
+                fillStyle();
+            });
+            srow.addView(add, lp(WRAP, WRAP, 0, 0, 0, 0));
+        }
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(srow);
+        return hs;
+    }
+
+    /** Puts a saved look's numbers back, in the same order they were saved. */
+    private void applyLookEntry(String[] keys, String entry) {
+        try {
+            String[] v = entry.split(";")[1].split(",");
+            SharedPreferences.Editor ed = p.edit();
+            for (int i = 0; i < keys.length && i < v.length; i++) ed.putInt(keys[i], Integer.parseInt(v[i].trim()));
+            ed.apply();
+        } catch (Exception ignored) {
+        }
+        if (Prefs.getInt(p, Prefs.BGMODE) != Prefs.BGMODE_GRADIENT && colorTarget == 1) colorTarget = 0;
+    }
+
     private static final String[] PRESET_NAMES = {"Bauhaus", "Railway", "Studio", "Pilot", "Chrono", "Focus", "Heritage", "Night"};
     /** ADIAL, HSTYLE, MSTYLE, PCFACE, PCHANDS, PCDIGITS, PCTICKS, PCBRAND, PCPROG, PCBG */
     private static final String[] PRESET_KEYS = {Prefs.ADIAL, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.PCFACE, Prefs.PCHANDS,
@@ -5286,7 +5530,7 @@ public class MainActivity extends Activity {
                 Prefs.ACUSTOM, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG,
                 Prefs.PCBG, Prefs.BRAND, Prefs.THAND}
                 : look == 2
-                ? new String[]{Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.FLIPRIM, Prefs.FLIPRING}
+                ? new String[]{Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON}
                 : new String[]{Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.SHAPE, Prefs.FONT, Prefs.RING,
                 Prefs.OPACITY, Prefs.RIM};
         SharedPreferences.Editor ed = p.edit();
@@ -5309,9 +5553,9 @@ public class MainActivity extends Activity {
         String[] keys = {Prefs.BG, Prefs.BG2, Prefs.BGMODE, Prefs.FG, Prefs.LOOK, Prefs.AFACE, Prefs.SHAPE,
                 Prefs.FONT, Prefs.RING, Prefs.SIZE, Prefs.OPACITY, Prefs.ADIAL, Prefs.ADIGITS, Prefs.RIM, Prefs.ACOLOR, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT,
             Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG,
-            Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.THAND};
+            Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON, Prefs.THAND};
         for (String k : keys) ed.putInt(k, Prefs.defaultFor(k));
-        ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]).putString(Prefs.SLOOKS, "");
+        ed.putInt(Prefs.BUBBLE_MATCH, 1).putInt(Prefs.ACCENT, Ui.APP_COLORS[appColorIndex]);
         ed.apply();
         colorTarget = 0;
         customOpen = false;
@@ -6385,6 +6629,17 @@ final class Prefs {
     static final String THAND = "thand";
     /** Desk clock size, percent of the largest size that fits. */
     static final String DESK_SIZE = "desk_size";
+    /** Flip colon between the two cards: 0 Blink, 1 Steady, 2 Off. */
+    static final String FLIPCOLON = "flipcolon";
+    /** Saved Digital and Flip looks, as text: "name;v1,v2,...|name;...". A reset never removes them. */
+    static final String DLOOKS = "dlooks";
+    static final String FLOOKS = "flooks";
+    /** 1 pauses the timer when a call lasts CALL_SECS seconds or more. */
+    static final String CALL_PAUSE = "call_pause";
+    static final String CALL_SECS = "call_secs";
+    /** 1 reminds you to restart a timer that stays paused with the screen on, after REMIND_MIN minutes. */
+    static final String REMIND = "remind";
+    static final String REMIND_MIN = "remind_min";
     /** Marker style: 0 Numerals, 1 Indices, 2 None */
     static final String MSTYLE = "mstyle";
     static final String ASMOOTH = "asmooth";
@@ -6436,6 +6691,9 @@ final class Prefs {
     static final int[] MOTION_WINDOW_SECS = {5, 15, 30, 60, 2};
     /** Order shown in Settings (2 s, 5 s, 15 s, 30 s, 1 min) as stored values. */
     static final int[] MOTION_WINDOW_ORDER = {4, 0, 1, 2, 3};
+    /** Choices shown in Settings for the call length (seconds) and the reminder time (minutes). */
+    static final int[] CALL_SECS_CHOICES = {30, 60, 120, 300};
+    static final int[] REMIND_CHOICES = {5, 10, 15, 30, 60};
 
     /** What the Home page calls you. A text value that stays on this phone. */
     static final String USER_NAME = "user_name";
@@ -6531,6 +6789,11 @@ final class Prefs {
             case FLIPRING: return 0;
             case THAND: return 0;
             case DESK_SIZE: return 100;
+            case FLIPCOLON: return 0;
+            case CALL_PAUSE: return 1;
+            case CALL_SECS: return 60;
+            case REMIND: return 0;
+            case REMIND_MIN: return 10;
             case MSTYLE: return 0;
             case ASMOOTH: return 0;
             case RIM: return 0;
@@ -7022,6 +7285,43 @@ public class SettingsActivity extends Activity {
                     p.edit().putInt(Prefs.MOTION_WINDOW, Prefs.MOTION_WINDOW_ORDER[v]).apply();
                     refreshService();
                 }), ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
+
+        head(box, "Phone calls", "Pause when a call starts. Not during Pomodoro breaks.", 12);
+        LinearLayout cc = card(box);
+        toggle(cc, "Pause on a call",
+                "Ringing and answered calls, including calls in apps such as WhatsApp. Stays paused until you tap the bubble.",
+                Prefs.CALL_PAUSE);
+        divider(cc);
+        cc.addView(ui.text("Call must last", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 2));
+        cc.addView(ui.text("A shorter call, or a missed one, does not pause the timer.", 13, ui.variant),
+                ui.lp(MATCH, WRAP, 0, 0, 0, 8));
+        int callStored = Prefs.getInt(p, Prefs.CALL_SECS);
+        int callPos = 1;
+        for (int i = 0; i < Prefs.CALL_SECS_CHOICES.length; i++) {
+            if (Prefs.CALL_SECS_CHOICES[i] == callStored) callPos = i;
+        }
+        cc.addView(ui.segmented(new String[]{"30 s", "1 min", "2 min", "5 min"}, callPos,
+                v -> p.edit().putInt(Prefs.CALL_SECS, Prefs.CALL_SECS_CHOICES[v]).apply()),
+                ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
+
+        head(box, "Restart reminder", "For a timer you paused and forgot about.", 12);
+        LinearLayout rc = card(box);
+        toggle(rc, "Remind me to restart",
+                "If the timer stays paused while the screen is on, the bubble pulses. With the phone on Normal it also "
+                        + "plays a soft sound, on Vibrate it buzzes, on Silent it only pulses. It repeats up to 3 times.",
+                Prefs.REMIND);
+        divider(rc);
+        rc.addView(ui.text("Remind after", 16, ui.onSurface), ui.lp(MATCH, WRAP, 0, 8, 0, 2));
+        rc.addView(ui.text("How long the timer stays paused, with the screen on, before the reminder.", 13, ui.variant),
+                ui.lp(MATCH, WRAP, 0, 0, 0, 8));
+        int remStored = Prefs.getInt(p, Prefs.REMIND_MIN);
+        int remPos = 1;
+        for (int i = 0; i < Prefs.REMIND_CHOICES.length; i++) {
+            if (Prefs.REMIND_CHOICES[i] == remStored) remPos = i;
+        }
+        rc.addView(ui.segmented(new String[]{"5 min", "10 min", "15 min", "30 min", "1 hour"}, remPos,
+                v -> p.edit().putInt(Prefs.REMIND_MIN, Prefs.REMIND_CHOICES[v]).apply()),
+                ui.lp(MATCH, ui.dp(44), 0, 0, 0, 10));
     }
     private void pageHelp(LinearLayout box) {
         LinearLayout c = card(box);
@@ -7130,18 +7430,18 @@ public class SettingsActivity extends Activity {
                 .setMessage("These go back to how they were when you first installed Watchu: theme and colours, "
                         + "the bubble's look and behaviour, alerts, Pomodoro options, Desk mode and auto-pause.\n\n"
                         + "These are kept: your statistics, streaks, stars, saved presets, daily goal, exam date, "
-                        + "timer times and the bubble's position.")
+                        + "timer times and the bubble's position. Your saved looks are kept too.")
                 .setPositiveButton("Reset", (d, w) -> resetSettings())
                 .setNegativeButton("Cancel", null).show();
     }
 
     private void resetSettings() {
         String[] keys = {Prefs.THEME, Prefs.APP_COLOR, Prefs.BUBBLE_MATCH, Prefs.BG, Prefs.BG2, Prefs.BGMODE,
-                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT, Prefs.SLOOKS, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG, Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.THAND, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
+                Prefs.FG, Prefs.ACCENT, Prefs.LOOK, Prefs.AFACE, Prefs.ADIAL, Prefs.ADIGITS, Prefs.HSTYLE, Prefs.MSTYLE, Prefs.SLOT1, Prefs.SLOT2, Prefs.SLOT3, Prefs.ASLOT, Prefs.PCFACE, Prefs.PCHANDS, Prefs.PCDIGITS, Prefs.PCTICKS, Prefs.PCBRAND, Prefs.PCPROG, Prefs.PCBG, Prefs.BRAND, Prefs.AFLIP, Prefs.FLIPCARD, Prefs.FLIPFONT, Prefs.DSTYLE, Prefs.FLIPDIGIT, Prefs.FLIPBG, Prefs.GLASS, Prefs.FLIPRIM, Prefs.FLIPRING, Prefs.FLIPCOLON, Prefs.THAND, Prefs.ASMOOTH, Prefs.ABEAT, Prefs.ACOLOR, Prefs.ASHADOW, Prefs.ACUSTOM, Prefs.SHAPE, Prefs.FONT, Prefs.RING, Prefs.SIZE,
                 Prefs.OPACITY, Prefs.CLOCK_24, Prefs.CLOCK_SEC, Prefs.CLOCK_FACE, Prefs.SOUND, Prefs.VIBRATE,
                 Prefs.LOUD, Prefs.LOCK, Prefs.SNAP, Prefs.FADE, Prefs.AUTONEXT, Prefs.SKIPPROMPT,
                 Prefs.LIMIT_BREAKS, Prefs.CYCLES, Prefs.TIMER_SECS, Prefs.SCREEN_PAUSE, Prefs.MOTION_PAUSE,
-                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.DESK_BRIGHT, Prefs.DESK_PCT, Prefs.DESK_SIZE, Prefs.DESK_NOTICE, Prefs.DESK_BLACK, Prefs.DESK_MOVE,
+                Prefs.MOTION_SENS, Prefs.MOTION_WINDOW, Prefs.CALL_PAUSE, Prefs.CALL_SECS, Prefs.REMIND, Prefs.REMIND_MIN, Prefs.DESK_BRIGHT, Prefs.DESK_PCT, Prefs.DESK_SIZE, Prefs.DESK_NOTICE, Prefs.DESK_BLACK, Prefs.DESK_MOVE,
                 Prefs.ADVANCED};
         SharedPreferences.Editor ed = p.edit();
         for (String k : keys) ed.remove(k);
@@ -8227,6 +8527,7 @@ public class DeskActivity extends Activity {
     private SharedPreferences p;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private BubbleView bv;
+    private long lastRemind = FloatingService.remindStamp;
     private LinearLayout bar;
     private RoundBtn toggleBtn;
     private RoundBtn brightBtn;
@@ -8275,6 +8576,11 @@ public class DeskActivity extends Activity {
         @Override
         public void run() {
             show();
+            long rs = FloatingService.remindStamp;
+            if (rs != lastRemind) {
+                lastRemind = rs;
+                FloatingService.pulse(bv, 3);
+            }
             boolean fast = Prefs.getInt(p, Prefs.LOOK) == 1 && (Prefs.getInt(p, Prefs.ASMOOTH) == 1
                     || Prefs.getInt(p, Prefs.ABEAT) == 1);
             handler.postDelayed(this, fast ? 60L : 200L);
@@ -10428,15 +10734,18 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 43;
+    static final int VERSION = 44;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 My looks: Digital and Flip can now save your own look too, up to 3 each, like Analog. Tap one to use it. Reset never removes them.\n\n"
+                    + "\u2022 Flip colon: Blink, Steady or Off (Off removes the middle dots).\n\n"
+                    + "\u2022 Settings, Advanced: Pause on a call is on by default and only pauses for a call that lasts a minute or more (you can change that). A restart reminder is there too, off by default.\n\n",
             "\u2022 Analog dials tidied up: numbers no longer touch the ticks, the wedge is a little smaller, and the outer ring now has a visible track.\n\n"
                     + "\u2022 Mechanical timer: more numbers (every minute on short timers) and fine minute ticks.\n\n"
                     + "\u2022 Calmer look: a slimmer, darker rim on dark dials, a much fainter glass shine, a cleaner Light dial and a firmer Balance band.\n\n"
