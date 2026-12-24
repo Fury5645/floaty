@@ -1,0 +1,454 @@
+name: Watchu robot
+
+# Only starts when you press "Run workflow". It never makes a release and never touches the app.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  robot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: phone
+            profile: ""
+          - device: tablet
+            profile: pixel_c
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Get the latest Watchu.apk
+        run: |
+          curl -fL -o Watchu.apk "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/Watchu.apk"
+          ls -l Watchu.apk
+
+      - name: Allow the pretend phone to run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Write the robot script
+        run: |
+          mkdir -p robot
+          cat > robot/run.py <<'PYEOF'
+          #!/usr/bin/env python3
+          """Watchu robot: walks through the app on a pretend Android phone and takes screenshots.
+
+          It only looks. It never taps Reset, Share, Download or anything that changes data outside the app.
+          Results: PNG screenshots, REPORT.md and logcat.txt in the folder given by ROBOT_OUT.
+          """
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+          import xml.etree.ElementTree as ET
+
+          PKG = "com.watchu.timer"
+          OUT = os.environ.get("ROBOT_OUT", "robot-out")
+          os.makedirs(OUT, exist_ok=True)
+
+          report = []
+          shots = 0
+          missing = 0
+          W, H = 1080, 1920
+
+
+          def adb(*args, timeout=90):
+              try:
+                  r = subprocess.run(["adb", *args], capture_output=True, text=True, timeout=timeout)
+                  return r.stdout
+              except Exception as e:  # keep going whatever happens
+                  report.append("- ERROR running adb %s: %s" % (" ".join(args), e))
+                  return ""
+
+
+          def note(line):
+              print(line, flush=True)
+              report.append(line)
+
+
+          def screen_size():
+              global W, H
+              m = re.search(r"(\d+)x(\d+)", adb("shell", "wm", "size"))
+              if m:
+                  W, H = int(m.group(1)), int(m.group(2))
+
+
+          def shot(name):
+              global shots
+              shots += 1
+              fn = "%02d-%s.png" % (shots, name)
+              try:
+                  with open(os.path.join(OUT, fn), "wb") as f:
+                      subprocess.run(["adb", "exec-out", "screencap", "-p"], stdout=f, timeout=60)
+                  note("- screenshot: %s" % fn)
+              except Exception as e:
+                  note("- ERROR screenshot %s: %s" % (fn, e))
+
+
+          def nodes():
+              local = os.path.join(OUT, "ui.xml")
+              for _ in range(3):
+                  if os.path.exists(local):
+                      os.remove(local)
+                  adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")
+                  adb("pull", "/sdcard/ui.xml", local)
+                  try:
+                      return list(ET.parse(local).getroot().iter("node"))
+                  except Exception:
+                      time.sleep(1.5)
+              return []
+
+
+          def centre(n):
+              m = re.findall(r"\d+", n.get("bounds", ""))
+              if len(m) != 4:
+                  return None
+              l, t, r, b = map(int, m)
+              return (l + r) // 2, (t + b) // 2
+
+
+          def find(text=None, desc=None, exact=True, last=False):
+              hits = []
+              for n in nodes():
+                  t = n.get("text", "")
+                  d = n.get("content-desc", "")
+                  if text is not None and t and ((t == text) if exact else (text in t)):
+                      hits.append(n)
+                  elif desc is not None and d and ((d == desc) if exact else (desc in d)):
+                      hits.append(n)
+              if not hits:
+                  return None
+              return hits[-1] if last else hits[0]
+
+
+          def tap_xy(x, y):
+              adb("shell", "input", "tap", str(x), str(y))
+              time.sleep(1.2)
+
+
+          def swipe_up():
+              adb("shell", "input", "swipe", str(W // 2), str(int(H * 0.78)), str(W // 2), str(int(H * 0.28)), "350")
+              time.sleep(0.8)
+
+
+          def swipe_down():
+              adb("shell", "input", "swipe", str(W // 2), str(int(H * 0.28)), str(W // 2), str(int(H * 0.78)), "350")
+              time.sleep(0.8)
+
+
+          def to_top():
+              for _ in range(4):
+                  swipe_down()
+
+
+          def tap(text=None, desc=None, exact=True, scroll=True, label=None, last=False):
+              """Tap an item by its words. Scrolls down looking for it. Returns True if tapped."""
+              global missing
+              what = label or text or desc
+              for attempt in range(6 if scroll else 1):
+                  n = find(text=text, desc=desc, exact=exact, last=last)
+                  if n is not None:
+                      c = centre(n)
+                      if c:
+                          tap_xy(*c)
+                          note("- tapped: %s" % what)
+                          return True
+                  if scroll:
+                      swipe_up()
+              missing += 1
+              note("- NOT FOUND: %s" % what)
+              return False
+
+
+          def back():
+              adb("shell", "input", "keyevent", "KEYCODE_BACK")
+              time.sleep(1.0)
+
+
+          def home():
+              adb("shell", "input", "keyevent", "KEYCODE_HOME")
+              time.sleep(2.5)
+
+
+          def open_app():
+              adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+              time.sleep(3.0)
+
+
+          def section(title):
+              note("")
+              note("## " + title)
+
+
+          def page_with_scroll(name):
+              """Screenshot a page at the top and once more after scrolling."""
+              shot(name)
+              swipe_up()
+              shot(name + "-down")
+              swipe_up()
+              shot(name + "-bottom")
+              to_top()
+
+
+          def guard(title, fn):
+              section(title)
+              try:
+                  fn()
+              except Exception as e:
+                  note("- ERROR in step: %s" % e)
+
+
+          # ---------------------------------------------------------------- steps
+
+          def step_first_run():
+              open_app()
+              shot("first-launch")
+              for i in range(1, 9):
+                  if tap("Got it", scroll=False, label="Got it"):
+                      time.sleep(1.5)
+                      shot("after-guide")
+                      return
+                  if not tap("Next", scroll=False, label="Next (guide step %d)" % i):
+                      break
+                  shot("guide-step-%d" % i)
+              shot("after-guide-fallback")
+
+
+          def step_home():
+              shot("home")
+              for tab in ("Timer", "Style", "Stats", "Home"):
+                  if tap(tab, scroll=False, label="tab " + tab, last=True):
+                      page_with_scroll("tab-" + tab.lower())
+
+
+          def step_start_timer():
+              tap("Start floating timer", scroll=False)
+              time.sleep(3)
+              shot("home-after-start")
+              home()
+              shot("bubble-on-launcher-default")
+              open_app()
+
+
+          def step_looks():
+              for look in ("Digital", "Analog", "Flip"):
+                  tap("Style", scroll=False, label="tab Style", last=True)
+                  to_top()
+                  if tap(look, scroll=False, label="Look " + look):
+                      time.sleep(1.5)
+                      page_with_scroll("style-" + look.lower())
+                      if tap("More style options", exact=False, scroll=True, label="More style options"):
+                          shot("style-%s-more" % look.lower())
+                          swipe_up()
+                          shot("style-%s-more-down" % look.lower())
+                          to_top()
+                      home()
+                      shot("bubble-%s" % look.lower())
+                      open_app()
+              # leave it on Digital
+              tap("Style", scroll=False, label="tab Style", last=True)
+              to_top()
+              tap("Digital", scroll=False, label="Look Digital again")
+
+
+          def step_desk():
+              tap("Home", scroll=False, label="tab Home", last=True)
+              if tap(None, desc="Desk mode", scroll=False, label="Desk mode button"):
+                  time.sleep(3)
+                  shot("desk")
+                  tap_xy(W // 2, H // 2)
+                  time.sleep(1)
+                  shot("desk-buttons")
+                  back()
+                  time.sleep(1.5)
+                  shot("after-desk")
+
+
+          def step_stop_timer():
+              tap("Home", scroll=False, label="tab Home", last=True)
+              tap("Stop floating timer", scroll=False)
+              time.sleep(2)
+              shot("home-after-stop")
+
+
+          HUB_PAGES = ["Theme and colour", "Timer", "Floating bubble", "Statistics", "Desk mode",
+                       "Help", "Share Watchu", "Privacy", "About"]
+
+
+          def open_settings():
+              tap("Home", scroll=False, label="tab Home", last=True)
+              return tap(None, desc="Settings", scroll=False, label="Settings gear")
+
+
+          def walk_settings(prefix, pages):
+              if not open_settings():
+                  return
+              time.sleep(1)
+              shot(prefix + "hub")
+              swipe_up()
+              shot(prefix + "hub-down")
+              to_top()
+              for title in pages:
+                  to_top()
+                  if tap(title, scroll=True, label="Settings row " + title):
+                      time.sleep(1.2)
+                      slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+                      page_with_scroll(prefix + "page-" + slug)
+                      back()
+              back()  # leave settings hub
+
+
+          def step_settings():
+              walk_settings("", HUB_PAGES)
+
+
+          def step_advanced():
+              # switch "Show advanced options" on, look at the pages that grow, then switch it back off
+              if not open_settings():
+                  return
+              if tap("Show advanced options", scroll=True):
+                  time.sleep(2)
+                  to_top()
+                  shot("advanced-on-hub")
+                  for title in ("Timer", "Floating bubble", "Statistics", "Desk mode"):
+                      to_top()
+                      if tap(title, scroll=True, label="Settings row " + title + " (advanced)"):
+                          time.sleep(1.2)
+                          slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+                          page_with_scroll("adv-page-" + slug)
+                          back()
+                  tap("Show advanced options", scroll=True, label="Show advanced options (switch back off)")
+                  time.sleep(1.5)
+              back()
+
+
+          def step_rotate():
+              adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+              adb("shell", "settings", "put", "system", "user_rotation", "1")
+              time.sleep(2.5)
+              open_app()
+              shot("rotated-home")
+              tap("Style", scroll=False, label="tab Style (rotated)", last=True)
+              shot("rotated-style")
+              adb("shell", "settings", "put", "system", "user_rotation", "0")
+              time.sleep(2.5)
+
+
+          # ---------------------------------------------------------------- main
+
+          def main():
+              screen_size()
+              note("# Watchu robot report")
+              note("")
+              info = adb("shell", "dumpsys", "package", PKG)
+              ver = re.findall(r"versionName=(\S+)", info)
+              code = re.findall(r"versionCode=(\d+)", info)
+              note("App: %s  versionName=%s  versionCode=%s" % (PKG, ver[0] if ver else "?", code[0] if code else "?"))
+              note("Screen: %dx%d" % (W, H))
+
+              # allow what the app needs, like a person would in the first minute
+              adb("shell", "appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow")
+              adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
+              adb("logcat", "-c")
+
+              guard("First launch and guide", step_first_run)
+              guard("Home and the four tabs", step_home)
+              guard("Start the floating timer", step_start_timer)
+              guard("Digital, Analog and Flip looks (page and real bubble)", step_looks)
+              guard("Desk mode", step_desk)
+              guard("Stop the floating timer", step_stop_timer)
+              guard("Settings pages", step_settings)
+              guard("Settings with advanced options on", step_advanced)
+              guard("Rotated screen", step_rotate)
+
+              # crash check
+              log = adb("logcat", "-d", timeout=120)
+              with open(os.path.join(OUT, "logcat.txt"), "w") as f:
+                  f.write(log)
+              crashes = [l for l in log.splitlines() if "FATAL EXCEPTION" in l or ("ANR in" in l and PKG in l)]
+              pkg_lines = [l for l in log.splitlines() if PKG in l and (" E " in l or "AndroidRuntime" in l)]
+              section("Crash check")
+              if crashes:
+                  note("- CRASH FOUND: %d" % len(crashes))
+                  for l in crashes[:5]:
+                      note("  - " + l.strip()[:200])
+                  idx = log.find("FATAL EXCEPTION")
+                  if idx >= 0:
+                      for l in log[idx:idx + 2500].splitlines()[:14]:
+                          note("    " + l.strip()[:200])
+              else:
+                  note("- no crash and no ANR found in the log")
+              if pkg_lines:
+                  note("- error lines that mention the app: %d (see logcat.txt)" % len(pkg_lines))
+
+              section("Summary")
+              note("- screenshots taken: %d" % shots)
+              note("- things the robot could not find: %d" % missing)
+              with open(os.path.join(OUT, "REPORT.md"), "w") as f:
+                  f.write("\n".join(report) + "\n")
+              try:
+                  os.remove(os.path.join(OUT, "ui.xml"))
+              except OSError:
+                  pass
+              return 1 if crashes else 0
+
+
+          if __name__ == "__main__":
+              sys.exit(main())
+          PYEOF
+
+      - name: Run the robot on a pretend ${{ matrix.device }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r Watchu.apk
+            ROBOT_OUT=robot-out python3 robot/run.py
+
+      - name: Make the pictures smaller
+        if: always()
+        run: |
+          mkdir -p robot-out
+          cd robot-out
+          if command -v convert >/dev/null 2>&1; then
+            for f in *.png; do
+              [ -e "$f" ] || continue
+              convert "$f" -resize 720x -quality 70 -strip "${f%.png}.jpg" && rm "$f"
+            done
+            [ -e REPORT.md ] && sed -i 's/\.png/.jpg/g' REPORT.md
+          fi
+          if [ -e logcat.txt ]; then
+            grep -E "com.watchu|com.floaty|AndroidRuntime|FATAL|ANR in" logcat.txt | tail -n 1500 > logcat-short.txt || true
+          fi
+
+      - name: Keep the full results for download
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: robot-${{ matrix.device }}
+          path: robot-out
+
+      - name: Save the results on their own branch (does not start a build)
+        if: always()
+        run: |
+          cd robot-out
+          rm -f logcat.txt
+          git init -q -b robot-shots-${{ matrix.device }}
+          git config user.name "watchu-robot"
+          git config user.email "robot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Robot results, run ${{ github.run_number }}, ${{ matrix.device }} [skip ci]"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "robot-shots-${{ matrix.device }}"
