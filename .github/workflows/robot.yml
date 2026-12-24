@@ -16,7 +16,7 @@ jobs:
       matrix:
         include:
           - device: phone
-            profile: ""
+            profile: pixel_5
           - device: tablet
             profile: pixel_c
     steps:
@@ -149,7 +149,7 @@ jobs:
                   swipe_down()
 
 
-          def tap(text=None, desc=None, exact=True, scroll=True, label=None, last=False):
+          def tap(text=None, desc=None, exact=True, scroll=True, label=None, last=False, quiet=False):
               """Tap an item by its words. Scrolls down looking for it. Returns True if tapped."""
               global missing
               what = label or text or desc
@@ -163,6 +163,9 @@ jobs:
                           return True
                   if scroll:
                       swipe_up()
+              if quiet:
+                  note("- not shown (fine): %s" % what)
+                  return False
               missing += 1
               note("- NOT FOUND: %s" % what)
               return False
@@ -230,12 +233,14 @@ jobs:
 
 
           def step_start_timer():
-              tap("Start floating timer", scroll=False)
-              time.sleep(3)
-              shot("home-after-start")
-              home()
-              shot("bubble-on-launcher-default")
-              open_app()
+              tap("Style", scroll=False, label="tab Style", last=True)
+              if tap("Start floating timer", scroll=False):
+                  time.sleep(4)
+                  shot("style-after-start")
+                  home()
+                  time.sleep(3)
+                  shot("bubble-on-launcher-default")
+                  open_app()
 
 
           def step_looks():
@@ -245,7 +250,7 @@ jobs:
                   if tap(look, scroll=False, label="Look " + look):
                       time.sleep(1.5)
                       page_with_scroll("style-" + look.lower())
-                      if tap("More style options", exact=False, scroll=True, label="More style options"):
+                      if look != "Flip" and tap("More style options", exact=False, scroll=True, label="More style options", quiet=True):
                           shot("style-%s-more" % look.lower())
                           swipe_up()
                           shot("style-%s-more-down" % look.lower())
@@ -262,6 +267,9 @@ jobs:
           def step_desk():
               tap("Home", scroll=False, label="tab Home", last=True)
               if tap(None, desc="Desk mode", scroll=False, label="Desk mode button"):
+                  time.sleep(1.5)
+                  shot("desk-warning")
+                  tap("Start desk mode", scroll=False, quiet=True)
                   time.sleep(3)
                   shot("desk")
                   tap_xy(W // 2, H // 2)
@@ -273,10 +281,10 @@ jobs:
 
 
           def step_stop_timer():
-              tap("Home", scroll=False, label="tab Home", last=True)
+              tap("Style", scroll=False, label="tab Style", last=True)
               tap("Stop floating timer", scroll=False)
               time.sleep(2)
-              shot("home-after-stop")
+              shot("style-after-stop")
 
 
           HUB_PAGES = ["Theme and colour", "Timer", "Floating bubble", "Statistics", "Desk mode",
