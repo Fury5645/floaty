@@ -186,6 +186,33 @@ jobs:
               time.sleep(3.0)
 
 
+          def svc_state(label):
+              out = adb("shell", "dumpsys", "activity", "services", PKG)
+              running = "FloatingService" in out
+              note("- floating service (%s): %s" % (label, "RUNNING" if running else "NOT running"))
+              return running
+
+
+          def bar_state(label):
+              if find(text="Stop floating timer") is not None:
+                  st = "Stop (timer is on)"
+              elif find(text="Start floating timer") is not None:
+                  st = "Start (timer is off)"
+              else:
+                  st = "bar not visible"
+              note("- start bar (%s): %s" % (label, st))
+
+
+          def ensure_main():
+              """Get back to the main screen with the four tabs, whatever is open."""
+              for _ in range(3):
+                  if find(text="Style", last=True) is not None and find(text="Stats", last=True) is not None:
+                      return True
+                  back()
+              open_app()
+              return find(text="Style", last=True) is not None
+
+
           def section(title):
               note("")
               note("## " + title)
@@ -236,11 +263,14 @@ jobs:
               tap("Style", scroll=False, label="tab Style", last=True)
               if tap("Start floating timer", scroll=False):
                   time.sleep(4)
+                  svc_state("after start")
                   shot("style-after-start")
                   home()
                   time.sleep(3)
+                  svc_state("on launcher")
                   shot("bubble-on-launcher-default")
                   open_app()
+                  svc_state("back in the app")
 
 
           def step_looks():
@@ -249,6 +279,8 @@ jobs:
                   to_top()
                   if tap(look, scroll=False, label="Look " + look):
                       time.sleep(1.5)
+                      bar_state("after choosing " + look)
+                      svc_state("after choosing " + look)
                       page_with_scroll("style-" + look.lower())
                       if look != "Flip" and tap("More style options", exact=False, scroll=True, label="More style options", quiet=True):
                           shot("style-%s-more" % look.lower())
@@ -256,6 +288,8 @@ jobs:
                           shot("style-%s-more-down" % look.lower())
                           to_top()
                       home()
+                      time.sleep(1.5)
+                      svc_state("on launcher, " + look)
                       shot("bubble-%s" % look.lower())
                       open_app()
               # leave it on Digital
@@ -271,16 +305,22 @@ jobs:
                   shot("desk-warning")
                   tap("Start desk mode", scroll=False, quiet=True)
                   time.sleep(3)
+                  tap("Got it", scroll=False, quiet=True, label="Got it (Android full screen hint)")
                   shot("desk")
                   tap_xy(W // 2, H // 2)
                   time.sleep(1)
                   shot("desk-buttons")
                   back()
                   time.sleep(1.5)
+                  back()
+                  time.sleep(1.5)
+                  ensure_main()
                   shot("after-desk")
 
 
           def step_stop_timer():
+              ensure_main()
+              svc_state("before stop")
               tap("Style", scroll=False, label="tab Style", last=True)
               tap("Stop floating timer", scroll=False)
               time.sleep(2)
@@ -292,6 +332,7 @@ jobs:
 
 
           def open_settings():
+              ensure_main()
               tap("Home", scroll=False, label="tab Home", last=True)
               return tap(None, desc="Settings", scroll=False, label="Settings gear")
 
@@ -343,6 +384,7 @@ jobs:
               adb("shell", "settings", "put", "system", "user_rotation", "1")
               time.sleep(2.5)
               open_app()
+              ensure_main()
               shot("rotated-home")
               tap("Style", scroll=False, label="tab Style (rotated)", last=True)
               shot("rotated-style")
