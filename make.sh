@@ -15,7 +15,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode Integer.parseInt(System.getenv('BUILD_NUMBER') ?: '1')
-        versionName '1.45'
+        versionName '1.46'
     }
 
     // Uses your private key when the secrets are set in GitHub; otherwise the default debug key.
@@ -3335,11 +3335,11 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Five-step quick guide shown on first launch and from Settings. */
+/** Six-step quick guide shown on first launch and from Settings. */
 public class GuideActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
-    private static final int STEPS = 5;
+    private static final int STEPS = 6;
 
     private SharedPreferences p;
     private Ui ui;
@@ -3449,6 +3449,20 @@ public class GuideActivity extends Activity {
             addGesture("Hold", "restart");
             addGesture("Drag", "move it anywhere");
             addGesture("Drop on \u2715", "close it");
+        } else if (step == 4) {
+            title.setText("Keep it running");
+            body.setText("Some phones (Xiaomi, Oppo, Vivo, Realme) stop apps that run in the background. If your "
+                    + "timer vanishes, open the battery settings and let Watchu run without limits.");
+            TextView open = ui.medium("Open battery settings", 15, ui.onPrimary);
+            open.setGravity(Gravity.CENTER);
+            open.setBackground(ui.rounded(ui.primary, 24));
+            open.setPadding(ui.dp(20), ui.dp(14), ui.dp(20), ui.dp(14));
+            open.setOnClickListener(v -> openBatterySettings(this));
+            art.addView(open, new LinearLayout.LayoutParams(WRAP, WRAP));
+            TextView tip = ui.text("Look for Battery, then Watchu, then choose No restrictions or Allow background activity.",
+                    13, ui.variant);
+            tip.setGravity(Gravity.CENTER);
+            art.addView(tip, ui.lp(MATCH, WRAP, 8, 16, 8, 0));
         } else {
             title.setText("Make it yours");
             body.setText("Open the Style tab for colours, shape and size. The Stats tab shows your goal, streak "
@@ -3476,6 +3490,21 @@ public class GuideActivity extends Activity {
         }
         next.setText(step == STEPS - 1 ? "Got it" : "Next");
         skip.setVisibility(step == STEPS - 1 ? View.INVISIBLE : View.VISIBLE);
+    }
+
+    /** Opens the phone's battery settings so Watchu can be allowed to run in the background. Needs no permission. */
+    static void openBatterySettings(Activity a) {
+        try {
+            a.startActivity(new android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        } catch (Exception e) {
+            try {
+                a.startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.parse("package:" + a.getPackageName())));
+            } catch (Exception e2) {
+                android.widget.Toast.makeText(a, "Open Settings, then Apps, then Watchu, then Battery.",
+                        android.widget.Toast.LENGTH_LONG).show();
+            }
+        }
     }
 
     private void addGesture(String verb, String what) {
@@ -3757,6 +3786,8 @@ public class MainActivity extends Activity {
     private FrameLayout pageHost;
     private LinearLayout timerBox;
     private LinearLayout styleBox;
+    /** Wide screens only: the left column of the Style page (preview, Look, themes). */
+    private LinearLayout styleBox2;
     private final View[] pages = new View[4];
     private LinearLayout startBar;
     private ImageView startIcon;
@@ -3900,12 +3931,7 @@ public class MainActivity extends Activity {
         pages[2] = buildStylePage();
         pages[3] = buildStatsPage();
         for (int i = 0; i < pages.length; i++) {
-            if (wide && i == 2) {
-                // the Style page stays one comfortable column in the middle
-                pageHost.addView(pages[i], new FrameLayout.LayoutParams(dp(640), MATCH, Gravity.CENTER_HORIZONTAL));
-            } else {
-                pageHost.addView(pages[i], new FrameLayout.LayoutParams(MATCH, MATCH));
-            }
+            pageHost.addView(pages[i], new FrameLayout.LayoutParams(MATCH, MATCH));
         }
 
         // start bar
@@ -4895,6 +4921,24 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ style tab
 
     private View buildStylePage() {
+        if (wide()) {
+            // left: preview, Look and themes; right: the settings for the Look
+            styleBox = ui.vertical();
+            styleBox.setPadding(dp(16), dp(2), dp(16), dp(12));
+            styleBox2 = ui.vertical();
+            styleBox2.setPadding(dp(16), dp(4), dp(16), dp(12));
+            styleBox2.addView(makePreviewCard(false), lp(MATCH, WRAP, 0, 0, 0, 10));
+            LinearLayout both = ui.horizontal();
+            ScrollView left = new ScrollView(this);
+            left.addView(styleBox2, new FrameLayout.LayoutParams(MATCH, WRAP));
+            ScrollView right = new ScrollView(this);
+            right.addView(styleBox, new FrameLayout.LayoutParams(MATCH, WRAP));
+            both.addView(left, new LinearLayout.LayoutParams(0, MATCH, 1f));
+            both.addView(right, new LinearLayout.LayoutParams(0, MATCH, 1f));
+            fillStyle();
+            return both;
+        }
+        styleBox2 = null;
         LinearLayout page = ui.vertical();
         LinearLayout.LayoutParams plp = lp(MATCH, WRAP, 16, 4, 16, 8);
         page.addView(makePreviewCard(false), plp);
@@ -4911,21 +4955,28 @@ public class MainActivity extends Activity {
 
     private void fillStyle() {
         styleBox.removeAllViews();
+        if (styleBox2 != null) {
+            // keep the preview card (first child), rebuild the rest
+            while (styleBox2.getChildCount() > 1) styleBox2.removeViewAt(1);
+        }
+        final LinearLayout leadBox = styleBox2 != null ? styleBox2 : styleBox;
 
         final int curApp = Math.max(0, Math.min(Ui.APP_COLORS.length - 1, Prefs.getInt(p, Prefs.APP_COLOR)));
 
         // bubble section
-        styleBox.addView(ui.section("Bubble"), lp(MATCH, WRAP, 0, 4, 0, 2));
+        leadBox.addView(ui.section("Bubble"), lp(MATCH, WRAP, 0, 4, 0, 2));
         TextView bubbleTitle = ui.medium("Bubble", 24, ui.onSurface);
         bubbleTitle.setTypeface(Typeface.DEFAULT_BOLD);
-        styleBox.addView(bubbleTitle, lp(MATCH, WRAP, 0, 0, 0, 4));
-        styleBox.addView(ui.text("How the floating timer looks. The preview above changes as you do.", 13,
+        leadBox.addView(bubbleTitle, lp(MATCH, WRAP, 0, 0, 0, 4));
+        leadBox.addView(ui.text(styleBox2 != null
+                ? "How the floating timer looks. The preview changes as you do."
+                : "How the floating timer looks. The preview above changes as you do.", 13,
                 ui.variant), lp(MATCH, WRAP, 0, 0, 0, 10));
 
         final boolean analog0 = Prefs.getInt(p, Prefs.LOOK) != 0;
         if (Prefs.getInt(p, Prefs.LOOK) == 0) {
         // themes
-        styleBox.addView(ui.medium("Themes", 14, ui.variant), lp(MATCH, WRAP, 0, 4, 0, 6));
+        leadBox.addView(ui.medium("Themes", 14, ui.variant), lp(MATCH, WRAP, 0, 4, 0, 6));
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         LinearLayout row = ui.horizontal();
@@ -4935,12 +4986,12 @@ public class MainActivity extends Activity {
             row.addView(themeItem(idx), lp(dp(56), WRAP, 0, 0, 4, 0));
         }
         hs.addView(row);
-        styleBox.addView(hs, lp(MATCH, WRAP, 0, 0, 0, 10));
+        leadBox.addView(hs, lp(MATCH, WRAP, 0, 0, 0, 10));
 
         }
         // look: digital or analog
         final boolean analog = Prefs.getInt(p, Prefs.LOOK) == 1;
-        styleBox.addView(labelled("Look", ui.segmented(new String[]{"Digital", "Analog", "Flip"}, Prefs.getInt(p, Prefs.LOOK), v -> {
+        leadBox.addView(labelled("Look", ui.segmented(new String[]{"Digital", "Analog", "Flip"}, Prefs.getInt(p, Prefs.LOOK), v -> {
             p.edit().putInt(Prefs.LOOK, v).apply();
             moreStyle = false;
             fillStyle();
@@ -4950,9 +5001,9 @@ public class MainActivity extends Activity {
 
         // my saved looks: Digital and Flip (Analog keeps its own under Presets)
         if (Prefs.getInt(p, Prefs.LOOK) == 0) {
-            styleBox.addView(labelledTall("My looks", savedLooks(Prefs.DLOOKS, DIGITAL_LOOK_KEYS)), lp(MATCH, WRAP, 0, 0, 0, 10));
+            leadBox.addView(labelledTall("My looks", savedLooks(Prefs.DLOOKS, DIGITAL_LOOK_KEYS)), lp(MATCH, WRAP, 0, 0, 0, 10));
         } else if (Prefs.getInt(p, Prefs.LOOK) == 2) {
-            styleBox.addView(labelledTall("My looks", savedLooks(Prefs.FLOOKS, FLIP_LOOK_KEYS)), lp(MATCH, WRAP, 0, 0, 0, 10));
+            leadBox.addView(labelledTall("My looks", savedLooks(Prefs.FLOOKS, FLIP_LOOK_KEYS)), lp(MATCH, WRAP, 0, 0, 0, 10));
         }
 
         // flip clock: its own font and colours
@@ -7425,6 +7476,9 @@ public class SettingsActivity extends Activity {
                 v -> WhatsNew.showTips(this, ui.dark)));
         addRow(c, linkRow(R.drawable.ic_check, "What's new", "See what changed in this version", false,
                 v -> WhatsNew.showNews(this, ui.dark)));
+        addRow(c, linkRow(R.drawable.ic_info, "Keep Watchu running",
+                "If your phone stops the timer in the background, open its battery settings.", false,
+                v -> GuideActivity.openBatterySettings(this)));
         addRow(c, linkRow(R.drawable.ic_plus, "Add to quick settings",
                 "Start and pause from the panel you pull down. Tap to add the Watchu tile.", false,
                 v -> addTile()));
@@ -10828,15 +10882,17 @@ import android.content.SharedPreferences;
 /** The one-time "What's new" dialog after an update, and the "More tips" page. */
 final class WhatsNew {
     /** Raise this by one with every update that has news to show. */
-    static final int VERSION = 45;
+    static final int VERSION = 46;
 
     private WhatsNew() {
     }
 
     /** News per update, newest first. VERSIONS[i] goes with NEWS[i]. */
-    private static final int[] VERSIONS = {45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
+    private static final int[] VERSIONS = {46, 45, 44, 43, 42, 41, 40, 39, 38, 37, 36, 35, 34, 33, 32, 31, 30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16, 15, 14, 13, 12};
 
     private static final String[] NEWS = {
+            "\u2022 Tablets: the Style page now has two columns. The live preview stays on the left while you change settings on the right. Phones look the same as before.\n\n"
+                    + "\u2022 New step in the quick guide, Keep it running, with a button that opens your phone's battery settings. It is also in Help. Some phones stop apps in the background, and this helps the timer stay on.\n\n",
             "\u2022 Tidier settings: Pause by itself, Phone calls and the Restart reminder are now on the Timer page. The Advanced page is gone, and nothing was reset.\n\n"
                     + "\u2022 Smooth seconds hand and Automatic sweep moved to Style, under More style options (Analog). The Analog fold is now called More style options like the other Looks.\n\n"
                     + "\u2022 Clearer wording for Timer and Desk mode in Settings.\n\n"
