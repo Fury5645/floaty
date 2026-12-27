@@ -29,7 +29,8 @@ BUDGET = int(os.environ.get("ROBOT_MINUTES", "70")) * 60
 
 LATER = ("Reset", "Clear", "Delete", "Erase", "Remove", "Discard")
 SKIP_ROWS = (("Digital", "Analog", "Flip"), ("Timer", "Stopwatch", "Pomodoro", "Clock"))
-SKIP_LABELS = ("More style options", "Fewer style options", "Settings", "Desk")
+SKIP_LABELS = ("More style options", "Fewer style options")
+SKIP_EXACT = ("Settings", "Desk")
 HUB_PAGES = ["Theme and colour", "Timer", "Floating bubble", "Statistics", "Desk mode",
              "Help", "Share Watchu", "Privacy", "About"]
 
@@ -171,7 +172,7 @@ def klass(n):
 
 
 def is_seek(n):
-    return klass(n).endswith("SeekBar")
+    return klass(n).endswith(("SeekBar", "ColorSlider"))
 
 
 def is_hsv(n):
@@ -217,7 +218,8 @@ def sibs(n, par):
     p = par.get(n)
     if p is None:
         return ()
-    return tuple(lab(c) for c in list(p)[:8] if c.tag == "node")
+    return tuple((c.get("text", "") or c.get("content-desc", "")).strip()[:40] for c in list(p)[:10]
+                 if c.tag == "node" and (c.get("text", "") or c.get("content-desc", "")).strip())
 
 
 def leaf_click(n):
@@ -481,6 +483,29 @@ def under_bubble(pt):
     return False
 
 
+def colour_at(png, pt):
+    try:
+        im = Image.open(io.BytesIO(png)).convert("RGB")
+        r, g, b = im.getpixel((min(pt[0], im.size[0] - 1), min(pt[1], im.size[1] - 1)))
+        return "%02x%02x%02x" % (r // 8 * 8, g // 8 * 8, b // 8 * 8)
+    except Exception:
+        return "?"
+
+
+def freeze_bubble():
+    """If the real bubble is still counting, tap it once so it stands still."""
+    box = bubble_box()
+    a = grab()
+    time.sleep(3)
+    b = grab()
+    if changed(a, b, box):
+        cx, cy = bubble_centre()
+        tap_at(cx, cy, wait=1.8)
+        state["png"] = None
+        return True
+    return False
+
+
 class Page(object):
     def __init__(self, tag, watch=False):
         self.tag = tag
@@ -500,9 +525,10 @@ def record(pg, label, before, after):
     frac = frac_changed(before, after)
     if full is False:
         pg.nochange.append(label)
-    if pg.watch and full:
+    if pg.watch and full and state.get("pv"):
+        prev = changed(before, after, state["pv"])
         bub = changed(before, after, bubble_box())
-        if bub is False:
+        if prev and bub is False:
             pg.nofollow.append(label)
     return frac
 
@@ -556,10 +582,13 @@ def sweep_row(pg, hb):
             par = parents(root)
             chips = [n for n in ns if leaf_click(n) and not is_seek(n) and inside(mid(bounds(n)), rb)]
             new = []
+            png = None
             for n in chips:
-                name = lab(n, par)
-                if name.startswith("swatch") or name in ("TextView", "View", "ImageView", "LinearLayout"):
-                    name = "chip@%d+%d" % (k, bounds(n)[0] // 40)
+                name = lab(n)
+                if name in ("TextView", "View", "ImageView", "LinearLayout", "FrameLayout"):
+                    if png is None:
+                        png = grab()
+                    name = "swatch#" + colour_at(png, mid(bounds(n)))
                 if name not in reached:
                     new.append((name, n))
             if not new:
@@ -577,12 +606,13 @@ def sweep_row(pg, hb):
             return
 
 
-def sweep(tag, limit=90, watch=False, depth=0):
+def sweep(tag, limit=90, watch=False, bubble_on=False, depth=0):
     """Tap every option on the page that is open: left column, right column, sideways rows, sliders."""
     pg = Page(tag, watch)
     note("")
     note("### Every option on: %s" % tag)
-    state["watch"] = watch
+    state["watch"] = bubble_on
+    state["pv"] = None
     ensure_front("the sweep of " + tag)
     R.shot("sweep-start-" + slug(tag))
     state["png"] = grab()
@@ -602,13 +632,18 @@ def sweep(tag, limit=90, watch=False, depth=0):
         note("- after scrolling to the top the front window is: %s" % (probe()[1],))
         vp = 0
         while vp < 14 and pg.taps < limit and not out_of_time():
-            if watch:
+            if bubble_on:
                 state["rect"] = None
                 bubble_rect()
             root, ns = nodes_now()
             if root is None:
                 break
             par = parents(root)
+            state["pv"] = None
+            for n in ns:
+                if n.get("text") == "LIVE PREVIEW" and par.get(n) is not None:
+                    state["pv"] = bounds(par.get(n))
+                    break
             hsvs = [bounds(n) for n in ns if is_hsv(n) and inside(mid(bounds(n)), cb)]
             cands = []
             for n in ns:
@@ -617,7 +652,7 @@ def sweep(tag, limit=90, watch=False, depth=0):
                 c = mid(bounds(n))
                 if not inside(c, cb) or any(inside(c, h) for h in hsvs) or under_bubble(c):
                     continue
-                if sibs(n, par) in SKIP_ROWS or lab(n, par) in SKIP_LABELS:
+                if sibs(n, par) in SKIP_ROWS or lab(n, par).startswith(SKIP_LABELS) or lab(n, par) in SKIP_EXACT:
                     continue
                 cands.append(n)
             cands.sort(key=lambda n: (bounds(n)[1] // 30, bounds(n)[0]))
@@ -645,7 +680,7 @@ def sweep(tag, limit=90, watch=False, depth=0):
                 if start_act and act and act != start_act and depth < 2:
                     note("- '%s' opened another screen (%s); looking inside" % (name, act))
                     R.shot("opened-" + slug(name))
-                    sub = sweep(tag + " > " + name, limit=40, watch=False, depth=depth + 1)
+                    sub = sweep(tag + " > " + name, limit=40, depth=depth + 1)
                     for _ in range(3):
                         R.back()
                         if probe()[2] == start_act:
@@ -1057,12 +1092,17 @@ def j_looks(look):
     _, _, _ = probe()
     tap_at(cx, cy, wait=1.8)
     state["png"] = None
-    sweep(look + " Style page, bubble at the top", limit=110, watch=True)
-    # move the bubble out of the way and do the part that was hidden under it
+    sweep(look + " Style page, bubble at the top", limit=110, bubble_on=True)
+    # move the bubble down, freeze it, and watch whether it follows every change
+    goto("Style")
+    R.to_top()
+    R.tap(look, scroll=False, quiet=True, label="Look " + look + " (again)")
+    state["rect"] = None
     cx, cy = bubble_centre()
     drag(cx, cy, R.W // 2, int(R.H * 0.62), ms=800)
     state["rect"] = None
-    sweep(look + " Style page, bubble moved down", limit=110, watch=True)
+    freeze_bubble()
+    sweep(look + " Style page, bubble moved down", limit=110, watch=True, bubble_on=True)
     stop_timer_anywhere()
     # the same look when the timer shows the clock
     goto("Timer")
@@ -1070,7 +1110,7 @@ def j_looks(look):
     goto("Style")
     R.tap("More style options", exact=False, scroll=True, quiet=True)
     start_timer()
-    sweep(look + " Style page in Clock mode", limit=70, watch=False)
+    sweep(look + " Style page in Clock mode", limit=70, bubble_on=True)
     stop_timer_anywhere()
     goto("Timer")
     R.tap("Timer", scroll=False, label="mode Timer (back)")
