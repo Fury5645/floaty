@@ -70,13 +70,21 @@ jobs:
           mkdir -p robot-out
           cd robot-out
           rm -f ui.xml ocr.png
-          if command -v convert >/dev/null 2>&1; then
-            for f in *.png; do
-              [ -e "$f" ] || continue
-              convert "$f" -resize 720x -quality 70 -strip "${f%.png}.jpg" && rm "$f"
-            done
-            [ -e REPORT.md ] && sed -i 's/\.png/.jpg/g' REPORT.md
-          fi
+          python3 - <<'PYEOF'
+          import glob, os
+          from PIL import Image
+          for f in glob.glob("*.png"):
+              try:
+                  im = Image.open(f).convert("RGB")
+                  im.thumbnail((720, 2000))
+                  im.save(f[:-4] + ".jpg", quality=70)
+                  os.remove(f)
+              except Exception as e:
+                  print("could not shrink", f, e)
+          if os.path.exists("REPORT.md"):
+              t = open("REPORT.md").read().replace(".png", ".jpg")
+              open("REPORT.md", "w").write(t)
+          PYEOF
           if [ -e logcat.txt ]; then
             grep -E "com.watchu|com.floaty|AndroidRuntime|FATAL|ANR in" logcat.txt | tail -n 1500 > logcat-short.txt || true
           fi

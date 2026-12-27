@@ -355,6 +355,17 @@ def crashed(label):
     state["rect"] = None
 
 
+def ensure_front(why):
+    alive, fg, act = probe()
+    if not mine(fg):
+        note("- (the app was not in front before %s, it was %s; opening it)" % (why, fg))
+        R.open_app()
+        time.sleep(1.5)
+        state["png"] = None
+        return False
+    return True
+
+
 def left_app(label, fg):
     counts["left"] += 1
     note("- ↗️ left the app (%s) after tapping '%s'; pressing Back" % (fg, label))
@@ -363,6 +374,9 @@ def left_app(label, fg):
         _, now, _ = probe()
         if mine(now):
             break
+    if not mine(probe()[1]):
+        R.open_app()
+        time.sleep(1.5)
     state["png"] = None
 
 
@@ -411,6 +425,7 @@ def press(x, y, label, wait=0.9):
     del recent[:-6]
     counts["taps"] += 1
     before = state["png"] or grab()
+    note("- tap '%s' at (%d,%d)" % (label, x, y))
     tap_at(x, y, wait)
     alive, fg, act = probe()
     if not alive:
@@ -443,7 +458,7 @@ def dismiss_dialogs():
 
 
 def swipe_col(cb, down):
-    x = cb[0] + 24
+    x = cb[0] + 70
     h = cb[3] - cb[1]
     a, b = cb[1] + int(h * 0.2), cb[3] - int(h * 0.15)
     y1, y2 = (a, b) if down else (b, a)
@@ -453,7 +468,7 @@ def swipe_col(cb, down):
 
 def swipe_row(rb, right, fast=False):
     y = (rb[1] + rb[3]) // 2
-    a, b = rb[0] + 40, rb[2] - 40
+    a, b = rb[0] + 120, rb[2] - 120
     x1, x2 = (a, b) if right else (b, a)
     R.adb("shell", "input", "swipe", str(x1), str(y), str(x2), str(y), "140" if fast else "900")
     time.sleep(0.9)
@@ -568,6 +583,8 @@ def sweep(tag, limit=90, watch=False, depth=0):
     note("")
     note("### Every option on: %s" % tag)
     state["watch"] = watch
+    ensure_front("the sweep of " + tag)
+    R.shot("sweep-start-" + slug(tag))
     state["png"] = grab()
     root, ns = nodes_now()
     if root is None:
@@ -578,9 +595,11 @@ def sweep(tag, limit=90, watch=False, depth=0):
     if not cols:
         cols = [(0, int(R.H * 0.10), R.W, int(R.H * 0.88))]
     cols.sort()
+    note("- columns found: %s, app screen: %s" % (cols, probe()[2]))
     for ci, cb in enumerate(cols):
         for _ in range(3):
             swipe_col(cb, True)
+        note("- after scrolling to the top the front window is: %s" % (probe()[1],))
         vp = 0
         while vp < 14 and pg.taps < limit and not out_of_time():
             if watch:
