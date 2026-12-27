@@ -1,0 +1,204 @@
+# Watchu deep robot, group: digital
+App: com.watchu.timer versionName=1.46 versionCode=59
+Screen: 2560x1800, density 320, picture tools: yes
+
+## First start
+- screenshot: 01-first-launch.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 1)
+- screenshot: 02-guide-step-1.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 2)
+- screenshot: 03-guide-step-2.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 3)
+- screenshot: 04-guide-step-3.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 4)
+- screenshot: 05-guide-step-4.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 5)
+- screenshot: 06-guide-step-5.jpg
+- tapped: Got it
+- screenshot: 07-after-guide.jpg
+- ✅ PASS: first start: guide done, main screen with 4 tabs shows
+
+## Digital look: bubble tests and every option
+- tapped: tab Timer
+- tapped: mode Timer
+- tapped: quick chip 5m
+- tapped: tab Style
+- tapped: Look Digital
+- tapped: More style options
+- tapped: Start floating timer
+- floating service (after start): RUNNING
+- ✅ PASS: Digital: floating timer starts
+- screenshot: 08-Digital-bubble.jpg
+- ✅ PASS: Digital: the bubble changes while it runs
+- ✅ PASS: Digital: tapping the bubble pauses it (it stands still)
+- screenshot: 09-Digital-paused.jpg
+- ✅ PASS: Digital: tapping again resumes it
+- screenshot: 10-Digital-after-hold.jpg
+- ✅ PASS: Digital: holding the bubble resets it, and one tap starts it again
+- (picture difference, after hold against the first picture: 153 pixels)
+- tapped: tab Style
+
+### Every option on: Digital Style page, bubble at the top
+- screenshot: 11-sweep-start-digital-style-page-bubbl.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Aa' at (368,787)
+- tap '+  Save current look' at (589,1001)
+- tap 'Look 1' at (506,1000)
+- tap '✕' at (583,1000)
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'ImageView' at (1574,204)
+- tap 'ImageView' at (1844,204)
+- tap 'ImageView' at (2114,204)
+- tap 'Thin' at (1540,304)
+- tap 'Regular' at (1742,304)
+- tap 'Bold' at (1944,304)
+- tap 'Digital' at (2147,304)
+- tap 'Off' at (1520,696)
+- tap 'Thin' at (1682,696)
+- tap 'Metal' at (1844,696)
+- tap 'Gold' at (2006,696)
+- tap 'Silver' at (2168,696)
+- tap 'Off' at (1540,796)
+- tap 'Thin' at (1742,796)
+- tap 'Medium' at (1944,796)
+- tap 'Thick' at (2147,796)
+- tap 'Solid' at (1574,896)
+- tap 'Gradient' at (1844,896)
+- tap 'Moving gradient' at (2114,896)
+- tap 'Background colour' at (1456,992)
+- tap 'Text colour' at (1710,992)
+- tap 'Ring colour' at (1917,992)
+- tap '+  Custom colour' at (1344,1072)
+- tap '+  Custom colour' at (1424,1072)
+- tap '+  Custom colour' at (1504,1072)
+- tap '+  Custom colour' at (1584,1072)
+- tap '+  Custom colour' at (1664,1072)
+- tap '+  Custom colour' at (1744,1072)
+- tap '+  Custom colour' at (1824,1072)
+- tap '+  Custom colour' at (1904,1072)
+- tap '+  Custom colour' at (1984,1072)
+- tap '+  Custom colour' at (2064,1072)
+- tap '+  Custom colour' at (2144,1072)
+- tap '+  Custom colour' at (1843,1152)
+- tap 'Close custom colour' at (1344,1072)
+- tap 'Close custom colour' at (1424,1072)
+- tap 'Close custom colour' at (1504,1072)
+- tap 'Close custom colour' at (1584,1072)
+- tap 'Close custom colour' at (1664,1072)
+- tap 'Close custom colour' at (1744,1072)
+- tap 'Close custom colour' at (1824,1072)
+- tap 'Close custom colour' at (1904,1072)
+- tap 'Close custom colour' at (1984,1072)
+- tap 'Close custom colour' at (2064,1072)
+- tap 'Close custom colour' at (2144,1072)
+- tap 'Close custom colour' at (1865,1152)
+- tapped: (last) Reset Digital style
+- 57 options tapped on this page
+- ℹ️ no visible change after tapping (an option that was already selected shows nothing): +  Custom colour, Background colour, Close custom colour, Look 1, Off, Solid
+- tapped: tab Style
+- tapped: Look Digital (again)
+
+### Every option on: Digital Style page, bubble moved down
+- screenshot: 12-sweep-start-digital-style-page-bubbl.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Aa' at (368,787)
+- tap '+  Save current look' at (589,1001)
+- tap 'Look 1' at (506,1000)
+- tap '✕' at (583,1000)
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'ImageView' at (1574,204)
+- tap 'ImageView' at (1844,204)
+- tap 'ImageView' at (2114,204)
+- tap 'Thin' at (1540,304)
+- tap 'Regular' at (1742,304)
+- tap 'Bold' at (1944,304)
+- tap 'Digital' at (2147,304)
+- tapped: (last) Reset Digital style
+- 16 options tapped on this page
+- ℹ️ no visible change after tapping (an option that was already selected shows nothing): ImageView, Look 1
+- ⚠️ CHECK: the page changed but the real floating timer did not: Aa
+- tapped: tab Style
+- tapped: Stop floating timer
+- tapped: tab Timer
+- tapped: mode Clock
+- tapped: tab Style
+- tapped: More style options
+- tapped: Start floating timer
+- floating service (after start): RUNNING
+
+### Every option on: Digital Style page in Clock mode
+- (the app was not in front before the sweep of Digital Style page in Clock mode, it was com.google.android.apps.nexuslauncher; opening it)
+- screenshot: 13-sweep-start-digital-style-page-in-cl.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Aa' at (368,787)
+- tap '+  Save current look' at (589,1001)
+- tap 'Look 1' at (506,1000)
+- tap '✕' at (583,1000)
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'ImageView' at (1574,204)
+- tap 'ImageView' at (1844,204)
+- tap 'ImageView' at (2114,204)
+- tap 'Thin' at (1540,304)
+- tap 'Regular' at (1742,304)
+- tap 'Bold' at (1944,304)
+- tap 'Digital' at (2147,304)
+- tap 'Off' at (1520,696)
+- tap 'Thin' at (1682,696)
+- tap 'Metal' at (1844,696)
+- tap 'Gold' at (2006,696)
+- tap 'Silver' at (2168,696)
+- tap 'Off' at (1540,796)
+- tap 'Thin' at (1742,796)
+- tap 'Medium' at (1944,796)
+- tap 'Thick' at (2147,796)
+- tap 'Solid' at (1574,896)
+- tap 'Gradient' at (1844,896)
+- tap 'Moving gradient' at (2114,896)
+- tap 'Background colour' at (1456,992)
+- tap 'Text colour' at (1710,992)
+- tap 'Ring colour' at (1917,992)
+- tap '+  Custom colour' at (1424,1072)
+- tap '+  Custom colour' at (1504,1072)
+- tap '+  Custom colour' at (1584,1072)
+- tap '+  Custom colour' at (1664,1072)
+- tap '+  Custom colour' at (1744,1072)
+- tap '+  Custom colour' at (1824,1072)
+- tap '+  Custom colour' at (1904,1072)
+- tap '+  Custom colour' at (1984,1072)
+- tap '+  Custom colour' at (2064,1072)
+- tap '+  Custom colour' at (2144,1072)
+- tap '+  Custom colour' at (1843,1152)
+- tap 'Close custom colour' at (1344,458)
+- tap 'Close custom colour' at (1424,458)
+- tap 'Close custom colour' at (1504,458)
+- tap 'Close custom colour' at (1584,458)
+- tap 'Close custom colour' at (1664,458)
+- tap 'Close custom colour' at (1744,458)
+- tap 'Close custom colour' at (1824,458)
+- tap 'Close custom colour' at (1904,458)
+- tap 'Close custom colour' at (1984,458)
+- tap 'Close custom colour' at (2064,458)
+- tap 'Close custom colour' at (2144,458)
+- tap 'Close custom colour' at (1865,538)
+- tapped: (last) Reset Digital style
+- 56 options tapped on this page
+- ℹ️ no visible change after tapping (an option that was already selected shows nothing): +  Custom colour, Background colour, Close custom colour, ImageView, Look 1, Off, Solid
+- tapped: tab Style
+- tapped: Stop floating timer
+- tapped: tab Timer
+- tapped: mode Timer (back)
+
+## Crash check
+- no crash and no ANR in the log
+
+## Summary
+- ✅ passed: 6   ❌ failed: 0   ⚠️ to check: 1   💥 crashes: 0   ↗️ left the app: 0
+- taps made: 129, pictures: 13, minutes used: 14
