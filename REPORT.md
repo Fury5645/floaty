@@ -1,0 +1,263 @@
+# Watchu deep robot, group: analog
+App: com.watchu.timer versionName=1.46 versionCode=59
+Screen: 2560x1800, density 320, picture tools: yes
+
+## First start
+- screenshot: 01-first-launch.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 1)
+- screenshot: 02-guide-step-1.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 2)
+- screenshot: 03-guide-step-2.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 3)
+- screenshot: 04-guide-step-3.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 4)
+- screenshot: 05-guide-step-4.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 5)
+- screenshot: 06-guide-step-5.jpg
+- tapped: Got it
+- screenshot: 07-after-guide.jpg
+- ✅ PASS: first start: guide done, main screen with 4 tabs shows
+
+## Analog look: bubble tests and every option
+- tapped: tab Timer
+- tapped: mode Timer
+- tapped: quick chip 5m
+- tapped: tab Style
+- tapped: Look Analog
+- tapped: More style options
+- tapped: Start floating timer
+- floating service (after start): RUNNING
+- ✅ PASS: Analog: floating timer starts
+- screenshot: 08-Analog-bubble.jpg
+- ✅ PASS: Analog: the bubble changes while it runs
+- ✅ PASS: Analog: tapping the bubble pauses it (it stands still)
+- screenshot: 09-Analog-paused.jpg
+- ✅ PASS: Analog: tapping again resumes it
+- screenshot: 10-Analog-after-hold.jpg
+- ✅ PASS: Analog: holding the bubble resets it, and one tap starts it again
+- (picture difference, after hold against the first picture: 202 pixels)
+- tapped: tab Style
+
+### Every option on: Analog Style page, bubble at the top
+- screenshot: 11-sweep-start-analog-style-page-bubble.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Dark' at (1641,204)
+- tap 'Light' at (2046,204)
+- tap 'Countdown' at (1641,304)
+- tap 'Mechanical' at (2046,304)
+- tap 'Wedge' at (1520,768)
+- tap 'Baton' at (1682,768)
+- tap 'Spade' at (1844,768)
+- tap 'Dauphine' at (2006,768)
+- tap 'Pencil' at (2168,768)
+- tap 'Numerals' at (1574,868)
+- tap 'Indices' at (1844,868)
+- tap 'None' at (2114,868)
+- tap 'Show time digits' at (2201,992)
+- tap 'Smooth seconds hand' at (2201,1140)
+- tap 'Automatic sweep' at (2201,1296)
+- tap 'Bauhaus' at (1547,402)
+- tap 'Railway' at (1775,402)
+- tap 'Studio' at (1991,402)
+- tap 'Pilot' at (2176,402)
+- tap 'Chrono' at (1859,402)
+- tap 'Focus' at (1707,402)
+- tap 'Heritage' at (1926,402)
+- tap 'Night' at (2140,402)
+- tap '+  Save current look' at (1589,488)
+- tap 'Look 1' at (1506,487)
+- tap '✕' at (1583,487)
+- tap 'Bauhaus' at (1547,402)
+- tap 'Railway' at (1775,402)
+- tap 'Studio' at (1991,402)
+- tap 'Pilot' at (2176,402)
+- tap 'Chrono' at (1879,402)
+- tap 'Focus' at (1707,402)
+- tap 'Heritage' at (1926,402)
+- tap 'Night' at (2140,402)
+- tap '+  Save current look' at (1589,488)
+- tap 'Look 1' at (1506,487)
+- tap '✕' at (1583,487)
+- tap 'Dial shadow' at (2201,759)
+- tap 'Brand mark' at (2201,907)
+- tap 'Custom colour…' at (1565,1199)
+- tap 'Face' at (1494,1023)
+- tap 'Hands' at (1628,1023)
+- tap 'Digits' at (1768,1023)
+- tap 'Ticks' at (1902,1023)
+- tap 'Brand' at (2037,1023)
+- tap 'Progress' at (2181,1023)
+- tap 'Background' at (2131,1023)
+- tap 'Auto' at (1494,1111)
+- tap 'swatch#e03028' at (1604,1111)
+- tap 'swatch#2868e8' at (1696,1111)
+- tap 'swatch#f0b040' at (1788,1111)
+- tap 'swatch#38d890' at (1880,1111)
+- tap 'swatch#b098f8' at (1972,1111)
+- tap 'swatch#f8f8f8' at (2064,1111)
+- tap 'swatch#000000' at (2156,1111)
+- tap 'swatch#182838' at (2230,1111)
+- tap 'Close picker' at (1541,542)
+- tap 'Face' at (1494,1023)
+- tap 'Hands' at (1628,1023)
+- tap 'Digits' at (1768,1023)
+- tap 'Ticks' at (1902,1023)
+- tap 'Brand' at (2037,1023)
+- tap 'Progress' at (2181,1023)
+- tap 'Background' at (2131,1023)
+- tap 'Auto' at (1494,1111)
+- tap 'swatch#e03028' at (1604,1111)
+- tap 'swatch#2868e8' at (1696,1111)
+- tap 'swatch#f0b040' at (1788,1111)
+- tap 'swatch#38d890' at (1880,1111)
+- tap 'swatch#b098f8' at (1972,1111)
+- tap 'swatch#f8f8f8' at (2064,1111)
+- tap 'swatch#000000' at (2156,1111)
+- tap 'swatch#182838' at (2230,1111)
+- tapped: (last) Reset Analog style
+- 76 options tapped on this page
+- ℹ️ no visible change after tapping (an option that was already selected shows nothing): Auto, Countdown, Face, Look 1, Numerals, Wedge
+- tapped: tab Style
+- tapped: Look Analog (again)
+
+### Every option on: Analog Style page, bubble moved down
+- screenshot: 12-sweep-start-analog-style-page-bubble.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Dark' at (1641,204)
+- tap 'Light' at (2046,204)
+- tap 'Countdown' at (1641,304)
+- tap 'Mechanical' at (2046,304)
+- tap 'Bauhaus' at (1547,402)
+- tap 'Railway' at (1775,402)
+- tap 'Studio' at (1991,402)
+- tap 'Pilot' at (2176,402)
+- tap 'Chrono' at (1885,402)
+- tap 'Focus' at (1707,402)
+- tap 'Heritage' at (1926,402)
+- tap 'Night' at (2140,402)
+- tap '+  Save current look' at (1589,488)
+- tap 'Look 1' at (1506,487)
+- tap '✕' at (1583,487)
+- tap 'Bauhaus' at (1547,402)
+- tap 'Railway' at (1775,402)
+- tap 'Studio' at (1991,402)
+- tap 'Pilot' at (2176,402)
+- tap 'Chrono' at (1845,402)
+- tap 'Focus' at (1707,402)
+- tap 'Heritage' at (1926,402)
+- tap 'Night' at (2140,402)
+- tap '+  Save current look' at (1589,488)
+- tap 'Look 1' at (1506,487)
+- tap '✕' at (1583,487)
+- tapped: (last) Reset Analog style
+- 29 options tapped on this page
+- ℹ️ no visible change after tapping (an option that was already selected shows nothing): Countdown, Dark, Focus, Look 1
+- tapped: tab Style
+- tapped: Stop floating timer
+- tapped: tab Timer
+- tapped: mode Clock
+- tapped: tab Style
+- tapped: More style options
+- tapped: Start floating timer
+- floating service (after start): RUNNING
+
+### Every option on: Analog Style page in Clock mode
+- (the app was not in front before the sweep of Analog Style page in Clock mode, it was com.google.android.apps.nexuslauncher; opening it)
+- screenshot: 13-sweep-start-analog-style-page-in-clo.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Dark' at (1641,204)
+- tap 'Light' at (2046,204)
+- tap 'Classic' at (1641,304)
+- tap 'Minimal' at (2046,304)
+- tap 'Baton' at (1540,768)
+- tap 'Spade' at (1742,768)
+- tap 'Dauphine' at (1944,768)
+- tap 'Pencil' at (2147,768)
+- tap 'Numerals' at (1574,868)
+- tap 'Indices' at (1844,868)
+- tap 'None' at (2114,868)
+- tap 'Show time digits' at (2201,992)
+- tap 'Smooth seconds hand' at (2201,1140)
+- tap 'Automatic sweep' at (2201,1296)
+- tap 'Bauhaus' at (1547,402)
+- tap 'Railway' at (1775,402)
+- tap 'Studio' at (1991,402)
+- tap 'Pilot' at (2176,402)
+- tap 'Chrono' at (1867,402)
+- tap 'Focus' at (1707,402)
+- tap 'Heritage' at (1926,402)
+- tap 'Night' at (2140,402)
+- tap '+  Save current look' at (1589,488)
+- tap 'Look 1' at (1506,487)
+- tap '✕' at (1583,487)
+- tap 'Bauhaus' at (1547,402)
+- tap 'Railway' at (1775,402)
+- tap 'Studio' at (1991,402)
+- tap 'Pilot' at (2176,402)
+- tap 'Chrono' at (1846,402)
+- tap 'Focus' at (1707,402)
+- tap 'Heritage' at (1926,402)
+- tap 'Night' at (2140,402)
+- tap '+  Save current look' at (1589,488)
+- tap 'Look 1' at (1506,487)
+- tap '✕' at (1583,487)
+- tap 'Dial shadow' at (2201,759)
+- tap 'Brand mark' at (2201,907)
+- tap 'Custom colour…' at (1565,1199)
+- tap 'Face' at (1494,1023)
+- tap 'Hands' at (1628,1023)
+- tap 'Digits' at (1768,1023)
+- tap 'Ticks' at (1902,1023)
+- tap 'Brand' at (2037,1023)
+- tap 'Progress' at (2181,1023)
+- tap 'Background' at (2131,1023)
+- tap 'Auto' at (1494,1111)
+- tap 'swatch#e03028' at (1604,1111)
+- tap 'swatch#2868e8' at (1696,1111)
+- tap 'swatch#f0b040' at (1788,1111)
+- tap 'swatch#38d890' at (1880,1111)
+- tap 'swatch#b098f8' at (1972,1111)
+- tap 'swatch#f8f8f8' at (2064,1111)
+- tap 'swatch#000000' at (2156,1111)
+- tap 'swatch#182838' at (2230,1111)
+- tap 'Close picker' at (1541,542)
+- tap 'Face' at (1494,1023)
+- tap 'Hands' at (1628,1023)
+- tap 'Digits' at (1768,1023)
+- tap 'Ticks' at (1902,1023)
+- tap 'Brand' at (2037,1023)
+- tap 'Progress' at (2181,1023)
+- tap 'Background' at (2131,1023)
+- tap 'Auto' at (1494,1111)
+- tap 'swatch#e03028' at (1604,1111)
+- tap 'swatch#2868e8' at (1696,1111)
+- tap 'swatch#f0b040' at (1788,1111)
+- tap 'swatch#38d890' at (1880,1111)
+- tap 'swatch#b098f8' at (1972,1111)
+- tap 'swatch#f8f8f8' at (2064,1111)
+- tap 'swatch#000000' at (2156,1111)
+- tap 'swatch#182838' at (2230,1111)
+- tapped: (last) Reset Analog style
+- 75 options tapped on this page
+- tapped: tab Style
+- tapped: Stop floating timer
+- tapped: tab Timer
+- tapped: mode Timer (back)
+
+## Crash check
+- no crash and no ANR in the log
+
+## Summary
+- ✅ passed: 6   ❌ failed: 0   ⚠️ to check: 0   💥 crashes: 0   ↗️ left the app: 0
+- taps made: 180, pictures: 13, minutes used: 34
