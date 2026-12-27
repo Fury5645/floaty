@@ -5,6 +5,10 @@ name: Watchu deep robot
 on:
   workflow_dispatch:
     inputs:
+      minutes:
+        description: "Time limit per job in minutes (a short test run uses 12)"
+        required: false
+        default: "75"
       matrix:
         description: "Which test jobs to run (leave as it is to run everything)"
         required: false
@@ -48,7 +52,7 @@ jobs:
           ROBOT_GROUP: ${{ matrix.group }}
           MONKEY_SETUP: ${{ matrix.setup }}
           MONKEY_SEEDS: ${{ matrix.seeds }}
-          ROBOT_MINUTES: "75"
+          ROBOT_MINUTES: ${{ inputs.minutes }}
         with:
           api-level: 34
           target: google_apis

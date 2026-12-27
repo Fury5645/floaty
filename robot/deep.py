@@ -1088,6 +1088,14 @@ def j_settings():
 # ------------------------------------------------------------------ main
 
 
+def run(title, fn):
+    if out_of_time():
+        R.section(title)
+        note("- skipped: the time limit was reached")
+        return
+    R.guard(title, fn)
+
+
 def main():
     R.screen_size()
     note("# Watchu deep robot, group: %s" % GROUP)
@@ -1102,23 +1110,23 @@ def main():
     R.adb("logcat", "-b", "crash", "-c")
 
     if GROUP == "core":
-        R.guard("First start", j_first_run)
-        R.guard("A 5-minute timer, start to finish", j_timer_5min)
-        R.guard("A 10-second timer runs out", j_finish)
-        R.guard("Stopwatch", j_stopwatch)
-        R.guard("Pomodoro", j_pomodoro)
-        R.guard("Clock mode", j_clock)
-        R.guard("Killed mid-timer, then Resume", j_resume)
-        R.guard("Desk mode", j_desk)
-        R.guard("Screen turned sideways", j_rotate)
+        run("First start", j_first_run)
+        run("A 5-minute timer, start to finish", j_timer_5min)
+        run("A 10-second timer runs out", j_finish)
+        run("Stopwatch", j_stopwatch)
+        run("Pomodoro", j_pomodoro)
+        run("Clock mode", j_clock)
+        run("Killed mid-timer, then Resume", j_resume)
+        run("Desk mode", j_desk)
+        run("Screen turned sideways", j_rotate)
     else:
-        R.guard("First start", j_first_run)
+        run("First start", j_first_run)
         if GROUP in ("digital", "analog", "flip"):
             look = GROUP.capitalize()
-            R.guard(look + " look: bubble tests and every option", lambda: j_looks(look))
+            run(look + " look: bubble tests and every option", lambda: j_looks(look))
         elif GROUP == "settings":
-            R.guard("Home and Stats, every option", j_home_stats)
-            R.guard("Settings, every page and option", j_settings)
+            run("Home and Stats, every option", j_home_stats)
+            run("Settings, every page and option", j_settings)
 
     log = R.adb("logcat", "-d", timeout=120)
     try:
