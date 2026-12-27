@@ -1,0 +1,35 @@
+Window{c01c80c u0 com.watchu.timer}:
+    mDisplayId=0 rootTaskId=1 mSession=Session{7cd6995 3407:u0a10192} mClient=android.os.BinderProxy@833275e
+    mOwnerUid=10192 showForAllUsers=false package=com.watchu.timer appop=SYSTEM_ALERT_WINDOW
+    mAttrs={(1121,336)(wrapxwrap) gr=TOP START CENTER sim={adjust=pan} ty=APPLICATION_OVERLAY fmt=TRANSLUCENT
+      fl=NOT_FOCUSABLE NOT_TOUCH_MODAL LAYOUT_NO_LIMITS HARDWARE_ACCELERATED
+      pfl=USE_BLAST INSET_PARENT_FRAME_BY_IME
+      bhv=DEFAULT
+      fitTypes=STATUS_BARS NAVIGATION_BARS CAPTION_BAR}
+    Requested w=317 h=158 mLayoutSeq=149
+    mBaseLayer=111000 mSubLayer=0    mToken=WindowToken{47a973f type=2038 android.os.BinderProxy@833275e}
+    mViewVisibility=0x0 mHaveFrame=true mObscured=false
+    mGivenContentInsets=[0,0][0,0] mGivenVisibleInsets=[0,0][0,0]
+    mFullConfiguration={1.0 310mcc260mnc [en_US] ldltr sw900dp w1280dp h816dp 320dpi xlrg land finger qwerty/v/v -nav/h winConfig={ mBounds=Rect(0, 0 - 2560, 1800) mAppBounds=Rect(0, 0 - 2560, 1680) mMaxBounds=Rect(0, 0 - 2560, 1800) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0} as.2 s.128 fontWeightAdjustment=0}
+    mLastReportedConfiguration={1.0 310mcc260mnc [en_US] ldltr sw900dp w1280dp h816dp 320dpi xlrg land finger qwerty/v/v -nav/h winConfig={ mBounds=Rect(0, 0 - 2560, 1800) mAppBounds=Rect(0, 0 - 2560, 1680) mMaxBounds=Rect(0, 0 - 2560, 1800) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=undefined mAlwaysOnTop=undefined mRotation=ROTATION_0} as.2 s.128 fontWeightAdjustment=0}
+    mHasSurface=true isReadyForDisplay()=true mWindowRemovalAllowed=false
+    Frames: parent=[0,48][2560,1680] display=[-100000
+=====
+Window{47ac502 u0 com.watchu.timer/com.floaty.timer.MainActivity}:
+    mDisplayId=0 rootTaskId=8 mSession=Session{7cd6995 3407:u0a10192} mClient=android.os.BinderProxy@e32364d
+    mOwnerUid=10192 showForAllUsers=false package=com.watchu.timer appop=NONE
+    mAttrs={(0,0)(fillxfill) sim={adjust=pan} ty=BASE_APPLICATION wanim=0x10302fe
+      fl=LAYOUT_IN_SCREEN LAYOUT_INSET_DECOR SPLIT_TOUCH HARDWARE_ACCELERATED DRAWS_SYSTEM_BAR_BACKGROUNDS
+      pfl=NO_MOVE_ANIMATION FORCE_DRAW_STATUS_BAR_BACKGROUND USE_BLAST FIT_INSETS_CONTROLLED
+      vsysui=LIGHT_STATUS_BAR LIGHT_NAVIGATION_BAR
+      apr=LIGHT_STATUS_BARS LIGHT_NAVIGATION_BARS
+      bhv=DEFAULT
+      fitSides=}
+    Requested w=2560 h=1800 mLayoutSeq=126
+    mBaseLayer=21000 mSubLayer=0    mToken=ActivityRecord{422f27b u0 com.watchu.timer/com.floaty.timer.MainActivity t8}
+    mActivityRecord=ActivityRecord{422f27b u0 com.watchu.timer/com.floaty.timer.MainActivity t8}
+    drawnStateEvaluated=true    mightAffectAllDrawn=true
+    mViewVisibility=0x8 mHaveFrame=true mObscured=false
+    mGivenContentInsets=[0,0][0,0] mGivenVisibleInsets=[0,0][0,0]
+    mFullConfiguration={1.0 310mcc260mnc [en_US] ldltr sw900dp w1280dp h816dp 320dpi xlrg land finger qwerty/v/v -nav/h winConfig={ mBounds=Rect(0, 0 - 2560, 1800) mAppBounds=Rect(0, 0 - 2560, 1680) mMaxBounds=Rect(0, 0 - 2560, 1800) mDisplayRotation=ROTATION_0 mWindowingMode=fullscreen mDisplayWindowingMode=fullscreen mActivityType=standard mAlwaysOnTop=undefined mRotation=ROTATION_0} as.2 s.2 fontWeightAdjustment=0}
+    mLastReportedConfiguration={1.0 310mcc260mnc [en_US] ldltr sw900dp w1280dp h816dp 320dpi xlrg land finger qwerty/v/v -nav/h winConfig={ mBounds=Rect(0, 0 - 2560, 1800) mAppBounds=Rect(0, 0 - 2560, 1680) mMaxBounds=Rect(0, 0 - 2560, 1800) mDisplayRotation=ROTATION

@@ -1,0 +1,247 @@
+# Watchu deep robot, group: flip
+App: com.watchu.timer versionName=1.46 versionCode=59
+Screen: 2560x1800, density 320, picture tools: yes
+
+## First start
+- screenshot: 01-first-launch.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 1)
+- screenshot: 02-guide-step-1.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 2)
+- screenshot: 03-guide-step-2.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 3)
+- screenshot: 04-guide-step-3.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 4)
+- screenshot: 05-guide-step-4.jpg
+- NOT FOUND: Got it
+- tapped: Next (guide step 5)
+- screenshot: 06-guide-step-5.jpg
+- tapped: Got it
+- screenshot: 07-after-guide.jpg
+- ✅ PASS: first start: guide done, main screen with 4 tabs shows
+
+## Flip look: bubble tests and every option
+- tapped: tab Timer
+- tapped: mode Timer
+- tapped: quick chip 5m
+- tapped: tab Style
+- tapped: Look Flip
+- not shown (fine): More style options
+- tapped: Start floating timer
+- floating service (after start): RUNNING
+- ✅ PASS: Flip: floating timer starts
+- screenshot: 08-Flip-bubble.jpg
+- ❌ FAIL: Flip: the bubble changes while it runs
+- ✅ PASS: Flip: tapping the bubble pauses it (it stands still)
+- screenshot: 09-Flip-paused.jpg
+- ❌ FAIL: Flip: tapping again resumes it
+- screenshot: 10-Flip-after-hold.jpg
+- ❌ FAIL: Flip: holding the bubble resets it, and one tap starts it again
+- (picture difference, after hold against the first picture: 0 pixels)
+- tapped: tab Style
+
+### Every option on: Flip Style page, bubble at the top
+- screenshot: 11-sweep-start-flip-style-page-bubble-a.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- tap '+  Save current look' at (589,799)
+- tap 'Look 1' at (506,798)
+- tap '✕' at (583,798)
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Thin' at (1540,204)
+- tap 'Regular' at (1742,204)
+- tap 'Bold' at (1944,204)
+- tap 'Digital' at (2147,204)
+- tap 'Custom colour…' at (1565,472)
+- tap 'Off' at (1520,580)
+- tap 'Thin' at (1682,580)
+- tap 'Metal' at (1844,580)
+- tap 'Gold' at (2006,580)
+- tap 'Silver' at (2168,580)
+- tap 'Off' at (1540,680)
+- tap 'Thin' at (1742,680)
+- tap 'Medium' at (1944,680)
+- tap 'Thick' at (2147,680)
+- tap 'Blink' at (1574,780)
+- tap 'Steady' at (1844,780)
+- tap 'Off' at (2114,780)
+- tap 'Card' at (1493,296)
+- tap 'Digits' at (1622,296)
+- tap 'Background' at (1798,296)
+- tap 'Auto' at (1494,384)
+- tap 'swatch#e03028' at (1604,384)
+- tap 'swatch#2868e8' at (1696,384)
+- tap 'swatch#f0b040' at (1788,384)
+- tap 'swatch#38d890' at (1880,384)
+- tap 'swatch#b098f8' at (1972,384)
+- tap 'swatch#f8f8f8' at (2064,384)
+- tap 'swatch#000000' at (2156,384)
+- tap 'swatch#182838' at (2230,384)
+- tap 'Close picker' at (1541,472)
+- tap 'Use this colour' at (1585,1121)
+- tap 'Close' at (1778,1121)
+- tap 'Card' at (1493,296)
+- tap 'Digits' at (1622,296)
+- tap 'Background' at (1798,296)
+- tap 'Auto' at (1494,384)
+- tap 'swatch#e03028' at (1604,384)
+- tap 'swatch#2868e8' at (1696,384)
+- tap 'swatch#f0b040' at (1788,384)
+- tap 'swatch#38d890' at (1880,384)
+- tap 'swatch#b098f8' at (1972,384)
+- tap 'swatch#f8f8f8' at (2064,384)
+- tap 'swatch#000000' at (2156,384)
+- tap 'swatch#182838' at (2230,384)
+- tapped: (last) Reset Flip style
+- 50 options tapped on this page
+- ℹ️ no visible change after tapping (an option that was already selected shows nothing): Auto, Gold, Look 1, Medium, Off, Size (slider to right end)
+- tapped: tab Style
+- tapped: Look Flip (again)
+
+### Every option on: Flip Style page, bubble moved down
+- screenshot: 12-sweep-start-flip-style-page-bubble-m.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- tap '+  Save current look' at (589,799)
+- tap 'Look 1' at (506,798)
+- tap '✕' at (583,798)
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Thin' at (1540,204)
+- tap 'Regular' at (1742,204)
+- tap 'Bold' at (1944,204)
+- tap 'Digital' at (2147,204)
+- tap 'Custom colour…' at (1565,472)
+- tap 'Off' at (1520,580)
+- tap 'Thin' at (1682,580)
+- tap 'Metal' at (1844,580)
+- tap 'Gold' at (2006,580)
+- tap 'Silver' at (2168,580)
+- tap 'Off' at (1540,680)
+- tap 'Thin' at (1742,680)
+- tap 'Medium' at (1944,680)
+- tap 'Thick' at (2147,680)
+- tap 'Blink' at (1574,780)
+- tap 'Steady' at (1844,780)
+- tap 'Off' at (2114,780)
+- tap 'Card' at (1493,296)
+- tap 'Digits' at (1622,296)
+- tap 'Background' at (1798,296)
+- tap 'Auto' at (1494,384)
+- tap 'swatch#e03028' at (1604,384)
+- tap 'swatch#2868e8' at (1696,384)
+- tap 'swatch#f0b040' at (1788,384)
+- tap 'swatch#38d890' at (1880,384)
+- tap 'swatch#b098f8' at (1972,384)
+- tap 'swatch#f8f8f8' at (2064,384)
+- tap 'swatch#000000' at (2156,384)
+- tap 'swatch#182838' at (2230,384)
+- tap 'Close picker' at (1541,472)
+- tap 'Use this colour' at (1585,1121)
+- tap 'Close' at (1778,1121)
+- tap 'Card' at (1493,296)
+- tap 'Digits' at (1622,296)
+- tap 'Background' at (1798,296)
+- tap 'Auto' at (1494,384)
+- tap 'swatch#e03028' at (1604,384)
+- tap 'swatch#2868e8' at (1696,384)
+- tap 'swatch#f0b040' at (1788,384)
+- tap 'swatch#38d890' at (1880,384)
+- tap 'swatch#b098f8' at (1972,384)
+- tap 'swatch#f8f8f8' at (2064,384)
+- tap 'swatch#000000' at (2156,384)
+- tap 'swatch#182838' at (2230,384)
+- tapped: (last) Reset Flip style
+- 50 options tapped on this page
+- ℹ️ no visible change after tapping (an option that was already selected shows nothing): Auto, Close, Look 1, Metal, Off, Size (slider to right end), Thick, Thin
+- ⚠️ CHECK: the page changed but the real floating timer did not: Card, Gold, Medium, Off, Silver, Steady, Thin, Use this colour
+- tapped: tab Style
+- tapped: Stop floating timer
+- tapped: tab Timer
+- tapped: mode Clock
+- tapped: tab Style
+- not shown (fine): More style options
+- tapped: Start floating timer
+- floating service (after start): RUNNING
+
+### Every option on: Flip Style page in Clock mode
+- (the app was not in front before the sweep of Flip Style page in Clock mode, it was com.google.android.apps.nexuslauncher; opening it)
+- screenshot: 13-sweep-start-flip-style-page-in-clock.jpg
+- columns found: [(280, 160, 1280, 1371), (1280, 160, 2280, 1371)], app screen: com.floaty.timer.MainActivity
+- after scrolling to the top the front window is: com.watchu.timer
+- tap '+  Save current look' at (589,799)
+- tap 'Look 1' at (506,798)
+- tap '✕' at (583,798)
+- after scrolling to the top the front window is: com.watchu.timer
+- tap 'Thin' at (1540,204)
+- tap 'Regular' at (1742,204)
+- tap 'Bold' at (1944,204)
+- tap 'Digital' at (2147,204)
+- tap 'Custom colour…' at (1565,472)
+- tap 'Off' at (1520,580)
+- tap 'Thin' at (1682,580)
+- tap 'Metal' at (1844,580)
+- tap 'Gold' at (2006,580)
+- tap 'Silver' at (2168,580)
+- tap 'Off' at (1540,680)
+- tap 'Thin' at (1742,680)
+- tap 'Medium' at (1944,680)
+- tap 'Thick' at (2147,680)
+- tap 'Blink' at (1574,780)
+- tap 'Steady' at (1844,780)
+- tap 'Off' at (2114,780)
+- tap 'Card' at (1493,296)
+- tap 'Digits' at (1622,296)
+- tap 'Background' at (1798,296)
+- tap 'Auto' at (1494,384)
+- tap 'swatch#e03028' at (1604,384)
+- tap 'swatch#2868e8' at (1696,384)
+- tap 'swatch#f0b040' at (1788,384)
+- tap 'swatch#38d890' at (1880,384)
+- tap 'swatch#b098f8' at (1972,384)
+- tap 'swatch#f8f8f8' at (2064,384)
+- tap 'swatch#000000' at (2156,384)
+- tap 'swatch#182838' at (2230,384)
+- tap 'Close picker' at (1541,472)
+- tap 'Use this colour' at (1585,1121)
+- tap 'Close' at (1778,1121)
+- tap 'Card' at (1493,296)
+- tap 'Digits' at (1622,296)
+- tap 'Background' at (1798,296)
+- tap 'Auto' at (1494,384)
+- tap 'swatch#e03028' at (1604,384)
+- tap 'swatch#2868e8' at (1696,384)
+- tap 'swatch#f0b040' at (1788,384)
+- tap 'swatch#38d890' at (1880,384)
+- tap 'swatch#b098f8' at (1972,384)
+- tap 'swatch#f8f8f8' at (2064,384)
+- tap 'swatch#000000' at (2156,384)
+- tap 'swatch#182838' at (2230,384)
+- tap 'Card' at (1493,296)
+- tap 'Digits' at (1622,296)
+- tap 'Background' at (1798,296)
+- tap 'Auto' at (1494,384)
+- tap 'swatch#e03028' at (1604,384)
+- tap 'swatch#2868e8' at (1696,384)
+- tap 'swatch#f0b040' at (1788,384)
+- tap 'swatch#38d890' at (1880,384)
+- tap 'swatch#b098f8' at (1972,384)
+- tap 'swatch#f8f8f8' at (2064,384)
+- tap 'swatch#000000' at (2156,384)
+- tap 'swatch#182838' at (2230,384)
+- tapped: (last) Reset Flip style
+- 62 options tapped on this page
+- ℹ️ no visible change after tapping (an option that was already selected shows nothing): Auto, Gold, Look 1, Off, Size (slider to right end), Thick, Use this colour
+- tapped: tab Style
+- tapped: Stop floating timer
+- tapped: tab Timer
+- tapped: mode Timer (back)
+
+## Crash check
+- no crash and no ANR in the log
+
+## Summary
+- ✅ passed: 3   ❌ failed: 3   ⚠️ to check: 1   💥 crashes: 0   ↗️ left the app: 0
+- taps made: 162, pictures: 13, minutes used: 24
