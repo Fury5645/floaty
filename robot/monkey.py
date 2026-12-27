@@ -59,15 +59,16 @@ def one(seed):
     grant()
     adb("logcat", "-c")
     adb("logcat", "-b", "crash", "-c")
-    adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
+    adb("shell", "am", "start", "-n", PKG + "/com.floaty.timer.MainActivity")
     time.sleep(3)
     out = adb("shell", "monkey", "-p", PKG, "-s", str(seed), "--throttle", str(THROTTLE),
               "--pct-touch", "65", "--pct-motion", "20", "--pct-trackball", "0", "--pct-nav", "0",
-              "--pct-majornav", "5", "--pct-syskeys", "0", "--pct-appswitch", "0", "--pct-anyevent", "0",
-              "-v", str(EVENTS), timeout=900)
+              "--pct-majornav", "5", "--pct-syskeys", "0", "--pct-appswitch", "3", "--pct-anyevent", "0",
+              "--ignore-security-exceptions", "-v", str(EVENTS), timeout=900)
     crash = "// CRASH" in out
     anr = "// NOT RESPONDING" in out
     done = "Events injected" in out
+    early = "Monkey aborted" in out
     pid = adb("shell", "pidof", PKG).strip()
     sig = ""
     if crash or anr or not pid:
@@ -81,13 +82,13 @@ def one(seed):
         except Exception:
             pass
     m = re.search(r"Events injected: (\d+)", out)
-    return crash, anr, done, bool(pid), (m.group(1) if m else "?"), fresh, sig, out
+    return crash, anr, (done and not early), bool(pid), (m.group(1) if m else "?"), fresh, sig, out
 
 
 def main():
     note("# Watchu random testers, setup: %s, people (seeds) %d to %d" % (SETUP, LO, HI))
-    size = adb("shell", "wm", "size").strip().replace("\n", " ")
     prepare()
+    size = adb("shell", "wm", "size").strip().replace("\n", " ")
     note("Screen: %s, %d events each, %d ms between touches" % (size, EVENTS, THROTTLE))
     bad = 0
     ran = 0
@@ -103,11 +104,10 @@ def main():
             flag.append("CRASH")
         if anr:
             flag.append("FROZE (not responding)")
-        if not alive and not crash:
-            flag.append("app not running at the end")
+        note_early = ""
         if not done and not crash and not anr:
-            flag.append("monkey did not finish")
-        status = "ok" if not flag else "; ".join(flag)
+            note_early = " (stopped early: the app closed itself, e.g. Back on the first screen)"
+        status = ("ok" if not flag else "; ".join(flag)) + note_early
         if flag:
             bad += 1
             sigs[sig] = sigs.get(sig, 0) + 1

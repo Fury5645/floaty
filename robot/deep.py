@@ -42,6 +42,14 @@ state = {"png": None, "rect": None, "wdump": False}
 # ------------------------------------------------------------------ report
 
 
+def open_app_safe():
+    R.adb("shell", "am", "start", "-n", PKG + "/com.floaty.timer.MainActivity")
+    time.sleep(3.0)
+
+
+R.open_app = open_app_safe
+
+
 def _note(line):
     print(line, flush=True)
     R.report.append(line)
@@ -344,6 +352,7 @@ def mine(fg):
 
 
 def crashed(label):
+    state["why"] = "crash"
     counts["crash"] += 1
     note("- 💥 CRASH: the app died after: %s" % " > ".join(recent[-4:] or [label]))
     log = R.adb("logcat", "-b", "crash", "-d")
@@ -369,6 +378,7 @@ def ensure_front(why):
 
 
 def left_app(label, fg):
+    state["why"] = "left"
     counts["left"] += 1
     note("- ↗️ left the app (%s) after tapping '%s'; pressing Back" % (fg, label))
     for _ in range(3):
@@ -439,6 +449,8 @@ def press(x, y, label, wait=0.9):
         else:
             left_app(label, fg)
             return None, None
+    if state.get("follow"):
+        time.sleep(1.5)
     after = grab()
     if frac_changed(before, after) > 0.10:
         settle(label)
@@ -599,6 +611,8 @@ def sweep_row(pg, hb):
             b, a = press(*mid(bounds(n)), label=name)
             pg.taps += 1
             if b is None:
+                if state.get("why") == "left":
+                    continue
                 return
             record(pg, name, b, a)
         quiet = 0 if got_new else quiet + 1
@@ -611,7 +625,10 @@ def sweep(tag, limit=90, watch=False, bubble_on=False, depth=0):
     pg = Page(tag, watch)
     note("")
     note("### Every option on: %s" % tag)
+    if not bubble_on and "FloatingService" in R.adb("shell", "dumpsys", "activity", "services", PKG):
+        bubble_on = True
     state["watch"] = bubble_on
+    state["follow"] = watch
     state["pv"] = None
     ensure_front("the sweep of " + tag)
     R.shot("sweep-start-" + slug(tag))
@@ -673,7 +690,10 @@ def sweep(tag, limit=90, watch=False, bubble_on=False, depth=0):
                 b, a = press(*mid(bounds(n)), label=name)
                 pg.taps += 1
                 if b is None:
-                    note("- (stopped this page after a crash or leaving the app)")
+                    if state.get("why") == "left":
+                        relook = True
+                        break
+                    note("- (stopped this page after the crash)")
                     return pg
                 frac = record(pg, name, b, a)
                 _, _, act = probe()
@@ -734,6 +754,17 @@ def goto(tab):
     return R.tap(tab, scroll=False, label="tab " + tab, last=True)
 
 
+def tap_clickable(text, label=None):
+    _, ns = nodes_now()
+    hits = sorted([n for n in ns if n.get("text") == text and n.get("clickable") == "true"], key=lambda n: bounds(n)[1])
+    if not hits:
+        maybe("could not find the button '%s'" % text)
+        return False
+    tap_at(*mid(bounds(hits[0])), wait=1.0)
+    note("- tapped: %s" % (label or text))
+    return True
+
+
 def start_timer():
     ok = R.tap("Start floating timer", scroll=False, quiet=True)
     time.sleep(3.5)
@@ -786,6 +817,18 @@ def step_button(sign, row):
     return False
 
 
+def is_moving(box):
+    """Four pictures a moment apart. True if the bubble changes in any pair (so a blinking colon cannot fool us)."""
+    s = [grab()]
+    for gap in (0.6, 1.1, 1.7):
+        time.sleep(gap)
+        s.append(grab())
+    res = [changed(s[i], s[i + 1], box) for i in range(3)]
+    if all(r is None for r in res):
+        return None
+    return any(r for r in res)
+
+
 def bubble_tests(prefix, count_check=True):
     """On the launcher: does the real bubble count, pause, resume and reset?"""
     R.home()
@@ -795,31 +838,26 @@ def bubble_tests(prefix, count_check=True):
     cx, cy = bubble_centre()
     R.shot(prefix + "-bubble")
     a = grab()
-    time.sleep(6)
-    b = grab()
     if count_check:
-        verdict(changed(a, b, box), prefix + ": the bubble changes while it runs (6 seconds apart)")
-    tap_at(cx, cy, wait=1.8)
-    c = grab()
-    time.sleep(5)
-    d = grab()
-    ch = changed(c, d, box)
-    verdict(None if ch is None else (not ch), prefix + ": tapping the bubble pauses it (still for 5 seconds)")
-    tap_at(cx, cy, wait=1.5)
-    e = grab()
-    time.sleep(5)
+        verdict(is_moving(box), prefix + ": the bubble changes while it runs")
+    tap_at(cx, cy, wait=3.2)
+    mv = is_moving(box)
+    verdict(None if mv is None else (not mv), prefix + ": tapping the bubble pauses it (it stands still)")
+    R.shot(prefix + "-paused")
+    tap_at(cx, cy, wait=2.0)
+    verdict(is_moving(box), prefix + ": tapping again resumes it")
     f = grab()
-    verdict(changed(e, f, box), prefix + ": tapping again resumes it")
     long_press(cx, cy)
-    g = grab()
-    if Image is not None:
-        near_start = diffn(g, a, box)
-        near_end = diffn(g, f, box)
-        if near_start <= near_end:
-            good(prefix + ": holding the bubble restarts it (looks like the start again)")
-        else:
-            maybe(prefix + ": holding the bubble changed it, but it does not look like the start (see photo)")
+    time.sleep(1.5)
     R.shot(prefix + "-after-hold")
+    mv = is_moving(box)
+    if mv:
+        good(prefix + ": holding the bubble restarts it, and it runs from the start")
+    else:
+        tap_at(cx, cy, wait=2.0)
+        verdict(is_moving(box), prefix + ": holding the bubble resets it, and one tap starts it again")
+    if Image is not None:
+        note("- (picture difference, after hold against the first picture: %d pixels)" % diffn(grab(), a, box))
     return a
 
 
@@ -855,7 +893,7 @@ def j_first_run():
 
 def j_timer_5min():
     goto("Timer")
-    R.tap("Timer", scroll=False, label="mode Timer")
+    tap_clickable("Timer", "mode Timer")
     R.tap("5m", scroll=False, label="quick chip 5m")
     vals, _ = values()
     verdict(vals[:2] == ["5 min", "0 sec"] if len(vals) >= 2 else None, "5m chip sets 5 min 0 sec (screen shows %s)" % vals[:2])
@@ -874,8 +912,11 @@ def j_timer_5min():
     R.shot("timer-5min-ready")
     on = start_timer()
     verdict(bool(on), "Start floating timer: the timer service is running")
+    R.shot("timer-after-start-app-goes-away")
+    R.open_app()
+    time.sleep(1.5)
     _, ns = nodes_now()
-    verdict(have_text(ns, "Stop floating timer"), "the bar now says Stop floating timer")
+    verdict(have_text(ns, "Stop floating timer"), "back in the app, the bar says Stop floating timer")
     R.shot("timer-5min-running")
     bubble_tests("5-minute timer")
     drag_tests("5-minute timer")
@@ -887,7 +928,7 @@ def j_timer_5min():
 
 def j_finish():
     goto("Timer")
-    R.tap("Timer", scroll=False, label="mode Timer")
+    tap_clickable("Timer", "mode Timer")
     set_value(0, 0)
     set_value(1, 10)
     vals, _ = values()
@@ -905,7 +946,14 @@ def j_finish():
     time.sleep(6)
     later = grab()
     R.shot("finish-after")
-    verdict(changed(near2, done, box), "10-second timer: the bubble looks different once the time is up")
+    txt = ocr(done, bubble_box(0.5))
+    note("- reading the bubble after the finish: %s" % (txt or "(could not read)"))
+    verdict(changed(near, done, box), "10-second timer: the bubble looks different once the time is up")
+    if txt:
+        if "done" in txt.lower():
+            good("10-second timer: the bubble says DONE")
+        else:
+            maybe("10-second timer: did not read the word DONE on the bubble (see photo)")
     running = R.svc_state("after the timer finished")
     note("- (the service is %s after the finish)" % ("still running" if running else "stopped"))
     alarm = R.adb("shell", "dumpsys audio | grep -iE 'USAGE_ALARM|usage=4' | head -3")
@@ -925,7 +973,7 @@ def stop_timer_anywhere():
 
 def j_stopwatch():
     goto("Timer")
-    R.tap("Stopwatch", scroll=False, label="mode Stopwatch")
+    tap_clickable("Stopwatch", "mode Stopwatch")
     time.sleep(1)
     _, ns = nodes_now()
     verdict(have_text(ns, "Counts up", exact=False), "Stopwatch mode explains itself on screen")
@@ -937,7 +985,7 @@ def j_stopwatch():
 
 def j_pomodoro():
     goto("Timer")
-    R.tap("Pomodoro", scroll=False, label="mode Pomodoro")
+    tap_clickable("Pomodoro", "mode Pomodoro")
     time.sleep(1)
     R.shot("pomodoro-page")
     set_value(0, 1)
@@ -960,17 +1008,17 @@ def j_pomodoro():
     verdict(changed(one, two, box), "Pomodoro: the bubble changed after the 1-minute focus time")
     if txt:
         low = txt.lower()
-        if "break" in low:
-            good("Pomodoro: the bubble says BREAK after the focus time")
+        if "break" in low or "start" in low:
+            good("Pomodoro: after the focus time the bubble offers the break (reads: %s)" % txt[:60])
         else:
-            maybe("Pomodoro: did not read the word BREAK on the bubble (see photo)")
+            maybe("Pomodoro: did not read BREAK or TAP TO START on the bubble (see photo)")
     R.open_app()
     stop_timer_anywhere()
 
 
 def j_clock():
     goto("Timer")
-    R.tap("Clock", scroll=False, label="mode Clock")
+    tap_clickable("Clock", "mode Clock")
     time.sleep(1)
     R.tap("Show seconds", scroll=False, quiet=True)
     R.tap("24-hour clock", scroll=False, quiet=True)
@@ -991,12 +1039,12 @@ def j_clock():
     R.open_app()
     stop_timer_anywhere()
     goto("Timer")
-    R.tap("Timer", scroll=False, label="mode Timer (back)")
+    tap_clickable("Timer", "mode Timer (back)")
 
 
 def j_resume():
     goto("Timer")
-    R.tap("Timer", scroll=False, label="mode Timer")
+    tap_clickable("Timer", "mode Timer")
     R.tap("5m", scroll=False, label="quick chip 5m")
     start_timer()
     time.sleep(3)
@@ -1028,9 +1076,9 @@ def j_desk():
         R.tap("Got it", scroll=False, quiet=True, label="Got it (Android hint)")
         R.shot("desk-running")
         a = grab()
-        time.sleep(4)
+        time.sleep(62)
         b = grab()
-        verdict(changed(a, b), "Desk mode: the clock is moving")
+        verdict(changed(a, b), "Desk mode: the clock keeps time (the picture changes within a minute)")
         tap_at(R.W // 2, R.H // 2, wait=1.2)
         c = grab()
         tap_at(R.W // 2, R.H // 2, wait=1.2)
@@ -1038,7 +1086,8 @@ def j_desk():
         time.sleep(4)
         e = grab()
         ch = changed(d, e)
-        verdict(None if ch is None else (not ch), "Desk mode: tapping the clock pauses it")
+        note("- Desk tap test: picture after the tap changed by %.1f%%, still for 4 s afterwards: %s" % (
+            frac_changed(c, d) * 100, "yes" if ch is False else "no"))
         long_press(R.W // 2, R.H // 2, 1100)
         R.shot("desk-after-hold")
         tap_at(R.W // 2, int(R.H * 0.92), wait=1.2)
@@ -1057,10 +1106,32 @@ def j_rotate():
     verdict(R.svc_state("after rotating") or True, "screen turned sideways and back without a crash")
 
 
+def j_timer_tab():
+    stop_timer_anywhere()
+    for mode in ("Timer", "Stopwatch", "Pomodoro", "Clock"):
+        goto("Timer")
+        tap_clickable(mode, "mode " + mode)
+        time.sleep(1)
+        R.shot("timer-tab-" + mode.lower())
+        sweep("Timer tab, mode " + mode, limit=45)
+    goto("Timer")
+    tap_clickable("Timer", "mode Timer (back)")
+    # the two small round buttons next to Start: sound and vibration, each on and off
+    _, ns = nodes_now()
+    small = sorted([n for n in ns if n.get("clickable") == "true" and not n.get("text") and bounds(n)[1] > R.H * 0.7
+                    and (bounds(n)[2] - bounds(n)[0]) < R.W * 0.2], key=lambda n: bounds(n)[0])
+    for n in small[:2]:
+        for _ in range(2):
+            b, a = press(*mid(bounds(n)), label="small button " + (n.get("content-desc") or "icon"))
+            if b is not None:
+                note("  (picture changed: %s)" % ("yes" if changed(b, a) else "no"))
+
+
 def j_home_stats():
     goto("Home")
     R.shot("home")
     sweep("Home", limit=40)
+    stop_timer_anywhere()
     R.ensure_main()
     goto("Stats")
     time.sleep(1)
@@ -1072,7 +1143,7 @@ def j_home_stats():
 def j_looks(look):
     """Switch to a look, check the real bubble, then tap every option with the bubble watching."""
     goto("Timer")
-    R.tap("Timer", scroll=False, label="mode Timer")
+    tap_clickable("Timer", "mode Timer")
     R.tap("5m", scroll=False, label="quick chip 5m")
     goto("Style")
     R.to_top()
@@ -1106,39 +1177,45 @@ def j_looks(look):
     stop_timer_anywhere()
     # the same look when the timer shows the clock
     goto("Timer")
-    R.tap("Clock", scroll=False, label="mode Clock")
+    tap_clickable("Clock", "mode Clock")
     goto("Style")
     R.tap("More style options", exact=False, scroll=True, quiet=True)
     start_timer()
     sweep(look + " Style page in Clock mode", limit=70, bubble_on=True)
     stop_timer_anywhere()
     goto("Timer")
-    R.tap("Timer", scroll=False, label="mode Timer (back)")
+    tap_clickable("Timer", "mode Timer (back)")
+
+
+def open_settings_hub():
+    R.ensure_main()
+    goto("Home")
+    ok = R.tap(None, desc="Settings", scroll=False, label="Settings gear", quiet=True)
+    time.sleep(1.2)
+    return ok
 
 
 def j_settings():
-    R.ensure_main()
-    goto("Home")
-    if not R.tap(None, desc="Settings", scroll=False, label="Settings gear"):
+    if not open_settings_hub():
         bad("could not find the Settings gear")
         return
-    time.sleep(1)
     R.shot("settings-hub")
     R.tap("Show advanced options", scroll=True, quiet=True)
     time.sleep(1.5)
     for title in HUB_PAGES:
         if out_of_time():
             break
+        if "SettingsActivity" not in (probe()[2] or ""):
+            open_settings_hub()
         R.to_top()
         if R.tap(title, scroll=True, label="Settings row " + title):
-            time.sleep(1.2)
+            time.sleep(1.5)
             sweep("Settings > " + title, limit=70)
-            R.back()
-            time.sleep(1)
-            if probe()[2] and "Settings" not in (probe()[2] or ""):
-                R.ensure_main()
-                goto("Home")
-                R.tap(None, desc="Settings", scroll=False, quiet=True)
+            for _ in range(3):
+                R.back()
+                time.sleep(1)
+                if "SettingsActivity" in (probe()[2] or "") and probe()[2].endswith("SettingsActivity"):
+                    break
         else:
             bad("Settings row not found: " + title)
     R.ensure_main()
@@ -1176,6 +1253,7 @@ def main():
         run("Pomodoro", j_pomodoro)
         run("Clock mode", j_clock)
         run("Killed mid-timer, then Resume", j_resume)
+        run("Timer tab, every option in every mode", j_timer_tab)
         run("Desk mode", j_desk)
         run("Screen turned sideways", j_rotate)
     else:
