@@ -1,0 +1,90 @@
+name: Watchu deep robot
+
+# Only starts when you press "Run workflow". It never makes a release and never touches the app.
+# It uses the app like a person (every option on every page) and also runs 100 "random people".
+on:
+  workflow_dispatch:
+    inputs:
+      matrix:
+        description: "Which test jobs to run (leave as it is to run everything)"
+        required: false
+        default: '{"include":[{"name":"phone-core","kind":"deep","group":"core","profile":"pixel_5","setup":"","seeds":""},{"name":"phone-digital","kind":"deep","group":"digital","profile":"pixel_5","setup":"","seeds":""},{"name":"phone-analog","kind":"deep","group":"analog","profile":"pixel_5","setup":"","seeds":""},{"name":"phone-flip","kind":"deep","group":"flip","profile":"pixel_5","setup":"","seeds":""},{"name":"phone-settings","kind":"deep","group":"settings","profile":"pixel_5","setup":"","seeds":""},{"name":"tablet-core","kind":"deep","group":"core","profile":"pixel_c","setup":"","seeds":""},{"name":"tablet-digital","kind":"deep","group":"digital","profile":"pixel_c","setup":"","seeds":""},{"name":"tablet-analog","kind":"deep","group":"analog","profile":"pixel_c","setup":"","seeds":""},{"name":"tablet-flip","kind":"deep","group":"flip","profile":"pixel_c","setup":"","seeds":""},{"name":"tablet-settings","kind":"deep","group":"settings","profile":"pixel_c","setup":"","seeds":""},{"name":"people-1-normal-phone","kind":"monkey","group":"","profile":"pixel_5","setup":"normal","seeds":"1-25"},{"name":"people-2-small-phone","kind":"monkey","group":"","profile":"pixel_5","setup":"small","seeds":"26-50"},{"name":"people-3-normal-tablet","kind":"monkey","group":"","profile":"pixel_c","setup":"normal","seeds":"51-75"},{"name":"people-4-bigtext-phone","kind":"monkey","group":"","profile":"pixel_5","setup":"bigtext","seeds":"76-100"}]}'
+
+permissions:
+  contents: write
+
+jobs:
+  deep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(inputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools for pictures and reading text
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil tesseract-ocr || sudo apt-get install -y -qq python3-pil
+          python3 -c "import PIL; print('PIL ok', PIL.__version__)"
+
+      - name: Get the latest Watchu.apk
+        run: |
+          curl -fL -o Watchu.apk "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/Watchu.apk"
+          ls -l Watchu.apk
+
+      - name: Allow the pretend phone to run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run ${{ matrix.name }}
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ROBOT_OUT: robot-out
+          ROBOT_KIND: ${{ matrix.kind }}
+          ROBOT_GROUP: ${{ matrix.group }}
+          MONKEY_SETUP: ${{ matrix.setup }}
+          MONKEY_SEEDS: ${{ matrix.seeds }}
+          ROBOT_MINUTES: "75"
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r Watchu.apk
+            cd robot && if [ "$ROBOT_KIND" = "monkey" ]; then ROBOT_OUT=../robot-out python3 monkey.py; else ROBOT_OUT=../robot-out python3 deep.py; fi
+
+      - name: Make the pictures smaller
+        if: always()
+        run: |
+          mkdir -p robot-out
+          cd robot-out
+          rm -f ui.xml ocr.png
+          if command -v convert >/dev/null 2>&1; then
+            for f in *.png; do
+              [ -e "$f" ] || continue
+              convert "$f" -resize 720x -quality 70 -strip "${f%.png}.jpg" && rm "$f"
+            done
+            [ -e REPORT.md ] && sed -i 's/\.png/.jpg/g' REPORT.md
+          fi
+          if [ -e logcat.txt ]; then
+            grep -E "com.watchu|com.floaty|AndroidRuntime|FATAL|ANR in" logcat.txt | tail -n 1500 > logcat-short.txt || true
+          fi
+
+      - name: Save the results on their own branch (does not start a build)
+        if: always()
+        run: |
+          cd robot-out
+          rm -f logcat.txt
+          git init -q -b robot-deep-${{ matrix.name }}
+          git config user.name "watchu-robot"
+          git config user.email "robot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Deep robot results, run ${{ github.run_number }}, ${{ matrix.name }} [skip ci]"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "robot-deep-${{ matrix.name }}"
